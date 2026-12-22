@@ -122,7 +122,7 @@ export async function masterView(code) {
         paused: false, breakScreen: false,
       },
       reveal: null,
-      vote: null,
+      ...(isWV ? { vote: null } : {}), // n'écrit que ce que le jeu utilise (compatible avec les anciennes règles)
     });
   }
 
