@@ -4,7 +4,8 @@ import {
   startTicker, timeLeft, deletedScreen, APP_VERSION, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
-import { scoreAnswers, buildDicoOptions, scoreDico } from "./scoring.js";
+import { scoreAnswers, buildDicoOptions, scoreDico, buildInventOptions, scoreInvent, normalizeText } from "./scoring.js";
+import { dealRoles, tally, winner, ucScores, ROLES, roleCounts } from "./undercover.js";
 import { loadWorld, makeGeo } from "./map.js";
 import { rememberGame, forgetGame } from "./home.js";
 
@@ -26,7 +27,12 @@ export async function masterView(code) {
 
   const solutions = (await get(gref(code, "solutions"))).val() || [];
   const isDico = meta.game === "dico";
-  const unit = isDico ? "mot" : "question";
+  const isInvent = meta.game === "invent";
+  const isWV = isDico || isInvent;          // jeux « écrire puis voter »
+  const isUC = meta.game === "undercover";
+  const GAME_NAME = { quiz: "le Quiz de Noël", dico: "le jeu du dictionnaire", invent: "Le mot qui n'existe pas", undercover: "l'Undercover de Noël" }[meta.game || "quiz"];
+  const unitThis = isUC ? "cette manche" : isWV ? "ce mot" : "cette question";
+  const unitCount = (n) => `${n} ${isUC ? "manche" : isWV ? "mot" : "question"}${n > 1 ? "s" : ""}`;
   let game = { meta };
   let answers = {};        // réponses de la question en cours
   let watchedKey = null;   // "answers/3" ou "votes/3"
@@ -39,7 +45,7 @@ export async function masterView(code) {
   const save = (patch) => update(gref(code), patch);
 
   let deleted = false;
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote", "uc", "guess"], (g) => {
     if (deleted) return;
     if (g.meta === null) { deleted = true; forgetGame(code); root().innerHTML = deletedScreen(code); return; }
     game = g;
@@ -59,12 +65,13 @@ export async function masterView(code) {
   // Question terminée → révélation ; pour le dictionnaire : écriture → vote → révélation
   function afterTimer() {
     const st = S();
-    if (st.phase === "question" && isDico) startVote();
+    if (isUC) { if (st.phase === "vote") ucCount(); return; }
+    if (st.phase === "question" && isWV) startVote();
     else reveal();
   }
 
   const currentKey = (st) =>
-    st.phase === "vote" ? `votes/${st.index}`
+    st.phase === "vote" ? `votes/${st.qkey ?? st.index}`
       : st.phase === "question" || st.phase === "reveal" ? `answers/${st.index}` : null;
 
   function watchAnswers() {
@@ -94,7 +101,7 @@ export async function masterView(code) {
 
     // Tout le monde (connecté) a répondu → révélation automatique
     clearTimeout(autoRevealTimer);
-    const online = Object.entries(players).filter(([, p]) => isOnline(p)).map(([id]) => id);
+    const online = Object.entries(players).filter(([id, p]) => isOnline(p) && (!isUC || game.uc?.alive?.[id])).map(([id]) => id);
     if (game.meta?.autoReveal && !st.paused && online.length && online.every((id) => answered[id])) {
       const key = watchedKey;
       autoRevealTimer = setTimeout(() => {
@@ -106,7 +113,8 @@ export async function masterView(code) {
 
   async function startQuestion(i) {
     const q = game.questions[i];
-    const secs = ["map", "estimate", "dico"].includes(q.type) ? game.meta.durLong : game.meta.durShort;
+    if (isUC) return ucStartRound(i);
+    const secs = ["map", "estimate", "dico", "invent"].includes(q.type) ? game.meta.durLong : game.meta.durShort;
     await save({
       state: {
         phase: "question", index: i, qkey: String(i), duration: secs * 1000, endsAt: now() + secs * 1000,
@@ -127,7 +135,8 @@ export async function masterView(code) {
       const fresh = (await get(gref(code, `answers/${i}`))).val() || {};
       const players = game.players || {};
       const valid = Object.fromEntries(Object.entries(fresh).filter(([pid]) => players[pid]));
-      const { options, knew } = buildDicoOptions(solutions[i].answer, valid);
+      const { options, knew } = isInvent ? { options: buildInventOptions(valid), knew: [] }
+        : buildDicoOptions(solutions[i].answer, valid);
       solutions[i] = { ...solutions[i], options, knew };
       await save({ [`solutions/${i}/options`]: options, [`solutions/${i}/knew`]: knew.length ? knew : null });
       if (options.length < 2) { busy = false; await reveal(); return; } // personne n'a écrit de définition
@@ -149,7 +158,7 @@ export async function masterView(code) {
     const votes = (await get(gref(code, `votes/${i}`))).val() || {};
     const players = game.players || {};
     const valid = Object.fromEntries(Object.entries(votes).filter(([pid]) => players[pid]));
-    const results = scoreDico(options, valid, knew);
+    const results = isInvent ? scoreInvent(options, valid) : scoreDico(options, valid, knew);
     const voters = options.map(() => []);
     for (const [pid, r] of Object.entries(results)) if (r.vote !== null && r.vote !== undefined) voters[r.vote].push(pid);
     return {
@@ -166,7 +175,7 @@ export async function masterView(code) {
     try {
       const i = st.index;
       const q = game.questions[i];
-      if (q.type === "dico") {
+      if (q.type === "dico" || q.type === "invent") {
         const rv = await revealDico(i);
         const patch = {
           "state/phase": "reveal", "state/paused": false, "state/breakScreen": false, "state/remaining": null,
@@ -194,6 +203,176 @@ export async function masterView(code) {
     } finally {
       busy = false;
     }
+  }
+
+
+  // ───────────── Undercover de Noël ─────────────
+  const UC = () => game.uc || {};
+  const pname = (id) => game.players?.[id]?.name || "?";
+  // ne garde que les joueurs encore inscrits (le MJ a pu en retirer un)
+  const present = (alive) => Object.fromEntries(Object.entries(alive).filter(([p]) => game.players?.[p]));
+
+  async function ucStartRound(i) {
+    const ids = Object.keys(game.players || {});
+    if (ids.length < 3) return toast("Il faut au moins 3 joueurs pour l'Undercover");
+    const deal = dealRoles(ids, solutions[i].answer, { under: game.meta.ucUnder || "auto", white: game.meta.ucWhite || "auto" });
+    const roles = Object.fromEntries(Object.entries(deal.secrets).map(([pid, x]) => [pid, x.role]));
+    solutions[i] = { ...solutions[i], roles, civilWord: deal.civilWord, underWord: deal.underWord };
+    const secrets = Object.fromEntries(Object.entries(deal.secrets).map(([pid, x]) => [pid, { ...x, index: i }]));
+    await save({
+      [`solutions/${i}/roles`]: roles, [`solutions/${i}/civilWord`]: deal.civilWord, [`solutions/${i}/underWord`]: deal.underWord,
+      secrets,
+      uc: { index: i, order: deal.order, alive: Object.fromEntries(ids.map((p) => [p, true])), counts: deal.counts, voteRound: 0 },
+      guess: null, reveal: null, vote: null,
+      state: { phase: "uc-talk", index: i, qkey: `${i}-0`, paused: false, breakScreen: false },
+    });
+  }
+
+  async function ucStartVote(candidates = null) {
+    const st = S(); const uc = UC();
+    const vr = (uc.voteRound || 0) + 1;
+    const secs = game.meta.durShort || 60;
+    await save({
+      "uc/voteRound": vr, "uc/candidates": candidates, "uc/note": candidates ? "tie" : null,
+      state: { phase: "vote", index: st.index, qkey: `${st.index}-${vr}`, duration: secs * 1000, endsAt: now() + secs * 1000,
+        paused: false, breakScreen: false },
+    });
+  }
+
+  async function ucCount() {
+    const st = S(); const uc = UC();
+    if (busy || st.phase !== "vote") return;
+    busy = true;
+    try {
+      const alive = Object.keys(uc.alive || {}).filter((p) => uc.alive[p] && game.players?.[p]);
+      const candidates = uc.candidates?.length ? uc.candidates.filter((p) => alive.includes(p)) : alive;
+      const raw = (await get(gref(code, `votes/${st.qkey}`))).val() || {};
+      const votes = Object.fromEntries(Object.entries(raw).filter(([pid, v]) => alive.includes(pid) && v.v !== pid));
+      const { top } = tally(votes, candidates);
+      if (!top.length) { // personne n'a voté
+        await save({ "state/phase": "uc-talk", "uc/note": "novote", "uc/candidates": null });
+        return;
+      }
+      if (top.length > 1 && !uc.candidates) { busy = false; await ucStartVote(top); return; } // égalité → second vote
+      const out = top[Math.floor(Math.random() * top.length)];
+      await ucEliminate(out);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function ucEliminate(pid) {
+    const st = S(); const uc = UC();
+    const roles = solutions[st.index].roles;
+    const role = roles[pid];
+    const alive = { ...(uc.alive || {}), [pid]: false };
+    const eliminated = [...(uc.eliminated || []), { pid, role }];
+    const patch = { "uc/alive": alive, "uc/eliminated": eliminated, "uc/elim": { pid, role }, "uc/candidates": null, "uc/note": null };
+    if (role === "white") {
+      await save({ ...patch, "state/phase": "uc-white", "state/paused": false });
+      return;
+    }
+    const w = winner(roles, present(alive));
+    if (w) { await save(patch); await ucEndRound(w); }
+    else await save({ ...patch, "state/phase": "uc-elim" });
+  }
+
+  async function ucJudgeGuess(ok) {
+    const st = S(); const uc = UC();
+    if (st.phase !== "uc-white") return;
+    const roles = solutions[st.index].roles;
+    const g = game.guess?.[uc.elim?.pid];
+    await save({ "uc/guessResult": { text: g?.v || "", ok } });
+    if (ok) return ucEndRound("white");
+    const w = winner(roles, present(uc.alive || {}));
+    if (w) await ucEndRound(w);
+    else await save({ "state/phase": "uc-elim" });
+  }
+
+  async function ucEndRound(w) {
+    const st = S(); const i = st.index;
+    const sol = solutions[i];
+    const pts = ucScores(sol.roles, { winner: w });
+    const patch = {
+      "uc/result": { winner: w, civilWord: sol.civilWord, underWord: sol.underWord, roles: sol.roles, points: pts },
+      "state/phase": "reveal", "state/paused": false,
+    };
+    for (const [pid, p] of Object.entries(pts)) if (game.players?.[pid]) patch[`scores/${pid}`] = (game.scores?.[pid] || 0) + p;
+    await save(patch);
+  }
+
+  function ucPlayersList() {
+    const st = S(); const uc = UC();
+    const roles = solutions[st.index]?.roles || {};
+    const ids = (uc.order || []).filter((p) => game.players?.[p]);
+    const late = Object.keys(game.players || {}).filter((p) => !ids.includes(p));
+    return `<ul class="players">${[...ids, ...late].map((id) => {
+      const p = game.players[id]; const role = roles[id];
+      const dead = uc.alive && uc.alive[id] === false;
+      const voted = st.phase === "vote" && st.answered?.[id];
+      return `<li class="${isOnline(p) ? "" : "offline"} ${dead ? "dead" : ""}">
+        <span class="dot ${isOnline(p) ? "on" : ""}"></span>
+        <span class="pname">${esc(p.name)}</span>
+        <span class="pans">${role ? `${ROLES[role].emoji} ${ROLES[role].name}` : "en attente"}${dead ? " · éliminé" : ""}${voted ? " · 🗳️" : ""}</span>
+        <span class="pscore">${game.scores?.[id] || 0}</span>
+      </li>`;
+    }).join("")}</ul>`;
+  }
+
+  function renderUC({ tools, delBtn, total }) {
+    const st = S(); const uc = UC();
+    const sol = solutions[st.index] || {};
+    const timed = st.phase === "vote";
+    const alive = Object.keys(uc.alive || {}).filter((p) => uc.alive[p] && game.players?.[p]);
+    const b = [];
+    if (st.phase === "uc-talk") {
+      if (uc.note === "novote") b.push(`<div class="banner">Personne n'a voté : nouveau tour d'indices.</div>`);
+      b.push(`<button class="btn primary" data-action="toVote">🗳️ Passer au vote</button>`);
+    }
+    if (st.phase === "vote") {
+      b.push(st.paused && !st.breakScreen ? `<button class="btn primary" data-action="resume">▶️ Reprendre</button>`
+        : !st.paused ? `<button class="btn primary" data-action="pause">⏸️ Pause</button>` : "");
+      b.push(`<button class="btn" data-action="addTime">+15 s</button>`);
+      b.push(`<button class="btn" data-action="reveal">🗳️ Dépouiller maintenant</button>`);
+    }
+    if (st.phase === "uc-elim") b.push(`<button class="btn primary" data-action="ucNextTurn">🗣️ Nouveau tour d'indices</button>`);
+    if (st.phase === "uc-white") {
+      const g = game.guess?.[uc.elim?.pid];
+      const auto = g && normalizeText(g.v) === normalizeText(sol.civilWord);
+      b.push(`<div class="card center"><p>🧹 <b>${esc(pname(uc.elim?.pid))}</b> était le Père Fouettard et tente de deviner le mot des lutins.</p>
+        <p class="question">${g ? `« ${esc(g.v)} »` : "⏳ En attente de sa proposition…"}</p>
+        ${g ? `<p class="muted">${auto ? "✅ Ça correspond au mot des lutins" : "Ça ne correspond pas exactement : à toi de juger"}</p>` : ""}</div>`);
+      b.push(`<button class="btn primary" data-action="ucGuessOk">✅ Bonne réponse</button>`);
+      b.push(`<button class="btn" data-action="ucGuessKo">❌ Mauvaise réponse</button>`);
+    }
+    if (st.phase === "reveal" || st.phase === "scores") {
+      const last = st.index + 1 >= total;
+      b.push(`<button class="btn primary" data-action="next">${last ? "🏆 Podium final" : "➡️ Manche suivante"}</button>`);
+      if (st.phase === "reveal") b.push(`<button class="btn" data-action="scores">📊 Classement</button>`);
+    }
+    b.push(`<button class="btn ${st.breakScreen ? "primary" : ""}" data-action="breakScreen">${st.breakScreen ? "▶️ Fin de la pause repas" : "🍽️ Pause repas"}</button>`);
+    if (st.phase !== "reveal" && st.phase !== "scores") b.push(`<button class="btn" data-action="skip">⏭️ Passer la manche</button>`);
+
+    const res = uc.result;
+    const W = { civil: "🧝 Les Lutins gagnent !", impostors: "🎅 Les imposteurs gagnent !", white: "🧹 Le Père Fouettard a deviné le mot !" };
+    const step = { "uc-talk": "🗣️ Tour d'indices", vote: "🗳️ Vote", "uc-elim": "Élimination", "uc-white": "🧹 Père Fouettard", reveal: "Fin de manche", scores: "Classement" }[st.phase] || "";
+    root().innerHTML = `<section class="screen master">
+      <div class="qhead"><span>Manche ${st.index + 1}/${total} · ${step}</span>${timed ? `<span class="timer" data-timer></span>` : ""}</div>
+      ${timed ? `<div class="timerbar"><div data-timerbar></div></div>` : ""}
+      ${st.breakScreen ? `<div class="banner">🍽️ Pause repas affichée sur tous les écrans</div>` : st.paused ? `<div class="banner">⏸️ En pause</div>` : ""}
+      <div class="card">
+        <p>🧝 Mot des Lutins : <b>${esc(sol.civilWord || "")}</b></p>
+        <p>🎅 Mot du Père Noël : <b>${esc(sol.underWord || "")}</b></p>
+        ${uc.counts ? `<p class="muted">${uc.counts.civil} lutins · ${uc.counts.under} Père${uc.counts.under > 1 ? "s" : ""} Noël · ${uc.counts.white} Père Fouettard</p>` : ""}
+        ${st.phase === "vote" ? `<p><b>Votes : ${Object.keys(st.answered || {}).length}/${alive.length}</b>${uc.candidates ? " · égalité, second vote" : ""}</p>` : ""}
+        ${uc.elim && (st.phase === "uc-elim") ? `<p>❌ ${esc(pname(uc.elim.pid))} éliminé : ${ROLES[uc.elim.role].emoji} ${ROLES[uc.elim.role].name}</p>` : ""}
+        ${res && st.phase === "reveal" ? `<p class="solution">${W[res.winner]}</p>` : ""}
+      </div>
+      <div class="controls">${b.join("")}</div>
+      <div class="card"><h2>Joueurs (ordre de parole)</h2>${ucPlayersList()}</div>
+      ${tools}
+      ${delBtn}
+    </section>`;
   }
 
   const actions = {
@@ -229,14 +408,17 @@ export async function masterView(code) {
       else patch["state/endsAt"] = Math.max(st.endsAt, now()) + 15000;
       save(patch);
     },
-    reveal: () => reveal(),
-    toVote: () => startVote(),
+    reveal: () => (isUC ? ucCount() : reveal()),
+    toVote: () => (isUC ? ucStartVote() : startVote()),
+    ucNextTurn: () => save({ "state/phase": "uc-talk", "state/paused": false }),
+    ucGuessOk: () => ucJudgeGuess(true),
+    ucGuessKo: () => ucJudgeGuess(false),
     skip: () => {
       const st = S();
-      if (!TIMED_PHASES.includes(st.phase)) return;
+      if (!TIMED_PHASES.includes(st.phase) && !st.phase?.startsWith("uc-")) return;
       const last = st.index + 1 >= (game.questions?.length || 0);
-      if (!confirm(last ? `Passer ce dernier ${unit} et afficher le podium ? Aucun point ne sera attribué.`
-        : `Passer directement au ${unit} suivant ? Aucun point ne sera attribué pour celui-ci.`)) return;
+      if (!confirm(last ? `Passer ${unitThis} et afficher le podium ? Aucun point ne sera attribué.`
+        : `Passer directement à la suite ? Aucun point ne sera attribué pour ${unitThis}.`)) return;
       clearTimeout(autoRevealTimer);
       actions.next();
     },
@@ -256,7 +438,7 @@ export async function masterView(code) {
           // Repli si cette règle n'est pas publiée : on efface tout ce que le maître du jeu a le droit d'effacer.
           // La partie disparaît (plus de « meta ») ; seules les réponses des joueurs restent orphelines.
           // Chaque morceau est effacé séparément : un refus (règle absente) n'empêche pas les autres.
-          const paths = ["vote", "reveal", "scores", "solutions", "questions", "state",
+          const paths = ["vote", "reveal", "scores", "solutions", "questions", "state", "uc", "secrets",
             ...Object.keys(game.players || {}).map((pid) => `players/${pid}`)];
           const res = await Promise.allSettled(paths.map((p) => set(gref(code, p), null)));
           res.forEach((r, k) => r.status === "rejected" && console.warn("non effacé :", paths[k], r.reason));
@@ -277,7 +459,7 @@ export async function masterView(code) {
         save({ [`players/${el.dataset.id}`]: null, [`scores/${el.dataset.id}`]: null });
       }
     },
-    share: () => shareLink(joinUrl(code), isDico ? "Rejoins le jeu du dictionnaire" : "Rejoins le Quiz de Noël"),
+    share: () => shareLink(joinUrl(code), `Rejoins ${GAME_NAME}`),
     copyTv: () => copyText(tvUrl(code), "Lien de l'écran TV copié !"),
   };
   bindActions(root(), actions);
@@ -312,6 +494,10 @@ export async function masterView(code) {
       if (r.fooled) bits.push(`🎭 ${r.fooled} piégé${r.fooled > 1 ? "s" : ""}`);
       return `${bits.join(" · ") || "❌"} <b>+${r.points}</b>`;
     }
+    if (st.phase === "reveal" && q.type === "invent") {
+      if (!r) return "—";
+      return `${r.correct ? "🏆 " : ""}🗳️ ${r.received} vote${r.received > 1 ? "s" : ""} <b>+${r.points}</b>`;
+    }
     if (st.phase === "vote") return done ? "🗳️ a voté" : "⏳";
     if (st.phase === "reveal") {
       if (!r) return "— pas de réponse";
@@ -321,6 +507,8 @@ export async function masterView(code) {
     return done ? "✅ " + esc(playerAnswerText(q, ans?.v)) : "⏳";
   }
 
+  const nextLabel = isUC ? "Manche suivante" : isWV ? "Mot suivant" : "Question suivante";
+
   function controls() {
     const st = S();
     const b = [];
@@ -329,21 +517,21 @@ export async function masterView(code) {
         ? `<button class="btn primary" data-action="resume">▶️ Reprendre</button>`
         : !st.paused ? `<button class="btn primary" data-action="pause">⏸️ Pause</button>` : "");
       b.push(`<button class="btn" data-action="addTime">+15 s</button>`);
-      b.push(st.phase === "question" && isDico
+      b.push(st.phase === "question" && isWV
         ? `<button class="btn" data-action="toVote">🗳️ Passer au vote</button>`
         : `<button class="btn" data-action="reveal">👀 Révéler</button>`);
-      b.push(`<button class="btn" data-action="skip">⏭️ Passer ${isDico ? "le mot" : "la question"}</button>`);
+      b.push(`<button class="btn" data-action="skip">⏭️ Passer ${isUC ? "la manche" : isWV ? "le mot" : "la question"}</button>`);
     }
     if (st.phase === "reveal") {
       const last = st.index + 1 >= (game.questions?.length || 0);
       b.push(last
         ? `<button class="btn primary" data-action="next">🏆 Podium final</button>`
-        : `<button class="btn primary" data-action="next">➡️ ${isDico ? "Mot suivant" : "Question suivante"}</button>`);
+        : `<button class="btn primary" data-action="next">➡️ ${nextLabel}</button>`);
       b.push(`<button class="btn" data-action="scores">📊 Classement</button>`);
     }
     if (st.phase === "scores") {
       const last = st.index + 1 >= (game.questions?.length || 0);
-      b.push(`<button class="btn primary" data-action="next">${last ? "🏆 Podium final" : isDico ? "➡️ Mot suivant" : "➡️ Question suivante"}</button>`);
+      b.push(`<button class="btn primary" data-action="next">${last ? "🏆 Podium final" : "➡️ " + nextLabel}</button>`);
     }
     if (["question", "vote", "reveal", "scores"].includes(st.phase)) {
       b.push(`<button class="btn ${st.breakScreen ? "primary" : ""}" data-action="breakScreen">
@@ -380,7 +568,7 @@ export async function masterView(code) {
           <h2>Joueurs (${Object.keys(game.players || {}).length})</h2>
           ${playersList({ removable: true })}
         </div>
-        <button class="btn primary big" data-action="start">🚀 Lancer ${isDico ? "le jeu du dictionnaire" : "le quiz"} (${total} ${unit}s)</button>
+        <button class="btn primary big" data-action="start">🚀 Lancer ${GAME_NAME} (${unitCount(total)})</button>
         ${delBtn}
       </section>`;
       return;
@@ -401,9 +589,11 @@ export async function masterView(code) {
     const nbAnswered = Object.keys(st.answered || {}).length;
     const nbPlayers = Object.keys(game.players || {}).length;
     const timed = TIMED_PHASES.includes(st.phase);
-    const step = !isDico ? "" : st.phase === "question" ? " · ✍️ Écriture" : st.phase === "vote" ? " · 🗳️ Vote" : " · Résultats";
+    const step = !isWV ? "" : st.phase === "question" ? " · ✍️ Écriture" : st.phase === "vote" ? " · 🗳️ Vote" : " · Résultats";
 
-    if (isDico) {
+    if (isUC) return renderUC({ tools, delBtn, total });
+
+    if (isWV) {
       const rv = game.reveal?.index === st.index ? game.reveal : null;
       const pname = (id) => esc(game.players?.[id]?.name || "?");
       root().innerHTML = `<section class="screen master">
@@ -414,12 +604,12 @@ export async function masterView(code) {
           : st.paused ? `<div class="banner">⏸️ En pause — les joueurs peuvent encore écrire ou voter</div>` : ""}
         <div class="card">
           <p class="question dico-word">${esc(q.q)}</p>
-          <p class="solution">✅ ${esc(sol.answer)}</p>
+          ${isDico ? `<p class="solution">✅ ${esc(sol.answer)}</p>` : `<p class="muted">Mot inventé : pas de bonne réponse, la définition la plus votée gagne !</p>`}
         </div>
         ${controls()}
         ${rv && st.phase !== "scores" ? `<div class="card"><h2>Définitions</h2><ol class="defs">${(rv.options || [])
           .map((o) => ({ ...o, owners: o.owners || [], voters: o.voters || [] })).map((o) => `
-          <li class="${o.real ? "real" : ""}"><span>« ${esc(o.text)} »</span>
+          <li class="${o.real ? "real" : ""}"><span>« ${esc(o.text)} »${isInvent ? ` <b>— ${o.voters.length} vote${o.voters.length > 1 ? "s" : ""}</b>` : ""}</span>
             <small>${o.real ? "✅ la vraie" : "✍️ " + o.owners.map(pname).join(", ")}
             · ${o.voters.length ? "🗳️ " + o.voters.map(pname).join(", ") : "aucun vote"}</small></li>`).join("")}</ol></div>` : ""}
         <div class="card">

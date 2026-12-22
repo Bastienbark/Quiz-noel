@@ -64,6 +64,22 @@ Pour le maître du jeu, l'accueil propose la section **« Mes parties récentes 
 
 Points : **+100** si tu trouves la vraie définition, **+50** par joueur piégé par la tienne, **+100** si tu as écrit la vraie définition. Les 54 mots sont dans `public/js/dico.js`.
 
+## Le mot qui n'existe pas
+
+Un mot inventé, qui sonne comme du vrai français, s'affiche sur la TV. Chaque joueur lui écrit une définition de 20 mots maximum, puis tout le monde vote pour la meilleure. On ne peut pas voter pour la sienne. Chaque vote reçu rapporte **+100**. On joue plusieurs manches et le plus gros total gagne. Les mots sont dans `public/js/invent.js`.
+
+## Undercover de Noël
+
+Chaque joueur reçoit un mot secret sur son téléphone : il faut toucher la carte pour l'afficher.
+
+- 🧝 Les **Lutins** (civils) ont tous le même mot.
+- 🎅 Le **Père Noël** (undercover) a un mot proche, sans savoir qu'il est différent.
+- 🧹 Le **Père Fouettard** (Mr White) n'a pas de mot.
+
+À tour de rôle, dans l'ordre affiché, chacun dit un indice à voix haute, puis le maître du jeu lance le vote. Le plus voté est éliminé et son rôle est révélé. En cas d'égalité, un second vote a lieu entre les ex æquo. Si le Père Fouettard est éliminé, il tente de deviner le mot des Lutins, et c'est le maître du jeu qui valide sa proposition.
+
+Les Lutins gagnent (**+100** chacun) quand tous les imposteurs sont éliminés. Les imposteurs gagnent (**+150**) s'il ne reste plus qu'un Lutin. Le Père Fouettard qui devine le mot gagne **+200**. Il faut au moins 3 joueurs. Les paires de mots sont dans `public/js/undercover.js`.
+
 ## Points
 
 | Type | Calcul |

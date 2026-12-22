@@ -1,10 +1,10 @@
 // Service worker : l'appli s'ouvre même avec un Wi-Fi capricieux.
-const VERSION = "noel-quiz-v5";
+const VERSION = "noel-quiz-v7";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/style.css",
   "./js/app.js", "./js/home.js", "./js/master.js", "./js/player.js", "./js/tv.js",
   "./js/ui.js", "./js/map.js", "./js/scoring.js", "./js/questions.js",
-  "./js/firebase.js", "./js/firebase-config.js", "./js/dico.js", "./icons/icon-192.png",
+  "./js/firebase.js", "./js/firebase-config.js", "./js/dico.js", "./js/invent.js", "./js/undercover.js", "./icons/icon-192.png",
 ];
 const CDN = ["cdn.jsdelivr.net", "www.gstatic.com"];
 

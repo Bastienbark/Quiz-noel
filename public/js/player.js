@@ -3,7 +3,9 @@ import {
   root, esc, bindActions, toast, startTicker, timeLeft, TYPE_LABEL, LETTERS,
   playerAnswerText, sortedPlayers, deletedScreen, isOnline, TIMED_PHASES,
 } from "./ui.js";
-import { normalizeText } from "./scoring.js";
+import { normalizeText, wordCount } from "./scoring.js";
+import { ROLES } from "./undercover.js";
+import { INVENT_MAX_WORDS } from "./home.js";
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
 import { rememberGame } from "./home.js";
@@ -26,6 +28,23 @@ export async function playerView(code) {
   const myAnswers = {};    // index → valeur envoyée
   const myVotes = {};      // index → option votée (jeu du dictionnaire)
   let presenceRef = null;
+  let secret = null;        // Undercover : { role, word, index } du joueur
+  let unwatchSecret = null;
+  let secretFor = null;
+  let wordVisible = false;
+  const isUC = () => game.meta?.game === "undercover";
+
+  // Undercover : chaque joueur ne lit que son propre mot secret
+  function watchSecret() {
+    if (secretFor === pid) return;
+    unwatchSecret?.(); unwatchSecret = null; secret = null; secretFor = pid;
+    if (!pid) return;
+    unwatchSecret = onValue(gref(code, `secrets/${pid}`), (s) => {
+      const next = s.val();
+      if (next?.index !== secret?.index) wordVisible = false; // nouvelle manche : mot caché par défaut
+      secret = next; lastKey = null; render();
+    }, () => { secret = null; secretFor = null; setTimeout(watchSecret, 2000); }); // refus temporaire → on réessaie
+  }
 
   const S = () => game.state || {};
   const me = () => (pid ? game.players?.[pid] : null);
@@ -66,7 +85,7 @@ export async function playerView(code) {
   }
 
   let gone = false;
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote", "uc"], (g) => {
     if (gone) return;
     if (g.meta === null) { // partie supprimée par le maître du jeu
       gone = true;
@@ -83,6 +102,7 @@ export async function playerView(code) {
     } else if (pid && game.players === null) {
       dropIdentity();
     }
+    if (g.meta?.game === "undercover") watchSecret();
     loadMyAnswer();
     render();
     updateLive();
@@ -107,15 +127,16 @@ export async function playerView(code) {
     const st = S();
     if (!pid || !TIMED_PHASES.includes(st.phase)) return;
     const i = st.index;
-    if (!(i in myAnswers)) {
+    if (!isUC() && !(i in myAnswers)) {
       myAnswers[i] = undefined;
       const v = (await get(gref(code, `answers/${i}/${pid}`))).val();
       if (v) { myAnswers[i] = v.v; applyAnswerUI(); if (S().phase === "vote") { lastKey = null; render(); } }
     }
-    if (st.phase === "vote" && !(i in myVotes)) {
-      myVotes[i] = undefined;
-      const v = (await get(gref(code, `votes/${i}/${pid}`))).val();
-      if (v) { myVotes[i] = v.v; applyVoteUI(); }
+    const vk = st.qkey ?? i;
+    if (st.phase === "vote" && !(vk in myVotes)) {
+      myVotes[vk] = undefined;
+      const v = (await get(gref(code, `votes/${vk}/${pid}`))).val();
+      if (v) { myVotes[vk] = v.v; applyVoteUI(); }
     }
   }
 
@@ -124,8 +145,8 @@ export async function playerView(code) {
     if (st.phase !== "vote") return;
     if (timeLeft(st) <= 0) return toast("Trop tard ! ⏱️");
     try {
-      await set(gref(code, `votes/${st.index}/${pid}`), { v: opt });
-      myVotes[st.index] = opt;
+      await set(gref(code, `votes/${st.qkey ?? st.index}/${pid}`), { v: opt });
+      myVotes[st.qkey ?? st.index] = opt;
       applyVoteUI();
       if (navigator.vibrate) navigator.vibrate(40);
     } catch (e) {
@@ -137,8 +158,9 @@ export async function playerView(code) {
   function applyVoteUI() {
     const st = S();
     if (st.phase !== "vote") return;
-    const v = myVotes[st.index];
+    const v = myVotes[st.qkey ?? st.index];
     document.querySelectorAll("[data-opt]").forEach((b) => b.classList.toggle("selected", Number(b.dataset.opt) === v));
+    document.querySelectorAll("[data-target]").forEach((b) => b.classList.toggle("selected", b.dataset.target === v));
     const status = document.getElementById("answer-status");
     if (status) status.innerHTML = v === undefined ? "" :
       `🗳️ Vote enregistré<br><span class="muted">Tu peux changer d'avis jusqu'à la fin du temps.</span>`;
@@ -174,7 +196,7 @@ export async function playerView(code) {
       status.innerHTML = v === undefined ? "" :
         `✅ Réponse envoyée : <b>${esc(playerAnswerText(q, v))}</b><br><span class="muted">Tu peux changer d'avis jusqu'à la fin du temps.</span>`;
     }
-    if (q.type === "dico") {
+    if (q.type === "dico" || q.type === "invent") {
       const input = document.getElementById("dico-def");
       if (input && v !== undefined && input.value === "") input.value = v;
     }
@@ -211,7 +233,18 @@ export async function playerView(code) {
     sendDef: () => {
       const text = document.getElementById("dico-def").value.replace(/\s+/g, " ").trim();
       if (text.length < 2) return toast("Écris une définition");
-      submit(text.slice(0, 100));
+      if (game.questions?.[S().index]?.type === "invent" && wordCount(text) > INVENT_MAX_WORDS) {
+        return toast(`${INVENT_MAX_WORDS} mots maximum (tu en as ${wordCount(text)})`);
+      }
+      submit(text.slice(0, 140));
+    },
+    toggleWord: () => { wordVisible = !wordVisible; lastKey = null; render(); },
+    ucVote: (el) => submitVote(el.dataset.target),
+    sendGuess: async () => {
+      const text = document.getElementById("uc-guess").value.trim().slice(0, 40);
+      if (!text) return toast("Écris ta proposition");
+      try { await set(gref(code, `guess/${pid}`), { v: text }); toast("Proposition envoyée !"); lastKey = null; render(); }
+      catch { toast("Envoi impossible, réessaie"); }
     },
     vote: (el) => submitVote(Number(el.dataset.opt)),
     sendPin: () => {
@@ -238,6 +271,10 @@ export async function playerView(code) {
     let key;
     if (!p) key = `choose|${JSON.stringify(sortedPlayers(game).map((x) => [x.id, x.name, x.online]))}`;
     else if (st.breakScreen) key = "break";
+    else if (isUC() && st.phase !== "scores" && st.phase !== "end" && st.phase !== "lobby" && st.phase) {
+      const uc = game.uc || {};
+      key = `uc|${st.phase}|${st.qkey}|${wordVisible}|${JSON.stringify(secret)}|${JSON.stringify(uc.alive)}|${uc.note}|${JSON.stringify(uc.result || null)}|${JSON.stringify(uc.guessResult || null)}|${JSON.stringify(sortedPlayers(game).map((x) => x.name))}`;
+    }
     else if (st.phase === "question") key = `q|${st.index}`;
     else if (st.phase === "vote") key = `v|${st.index}|${game.vote?.index}`;
     else key = `${st.phase}|${st.index}|${JSON.stringify(game.scores || {})}|${JSON.stringify(sortedPlayers(game).map((x) => x.name))}|${game.reveal?.index}`;
@@ -261,6 +298,7 @@ export async function playerView(code) {
         <h1>Pause repas</h1><p>On reprend bientôt… Bon appétit !</p></section>`;
       return;
     }
+    if (isUC() && !["scores", "end", "lobby"].includes(st.phase) && st.phase) return renderUC();
     switch (st.phase) {
       case "question": return renderQuestion();
       case "vote": return renderVote();
@@ -344,25 +382,37 @@ export async function playerView(code) {
       input = `<p class="muted center">Touche la carte pour placer ton repère (pince pour zoomer).</p>
         <div id="map" class="map-box"><p class="muted center">Chargement de la carte…</p></div>
         <button id="map-send" class="btn primary big" data-action="sendPin" disabled>Valider mon repère</button>`;
+    } else if (q.type === "invent") {
+      input = `<p class="muted center">Ce mot n'existe pas ! Invente-lui la définition la plus drôle ou la plus crédible (${INVENT_MAX_WORDS} mots max).</p>
+        <div class="estimate">
+          <textarea id="dico-def" maxlength="140" rows="3" placeholder="Ta définition…"></textarea>
+          <p id="wc" class="wc muted"></p>
+          <button class="btn primary big" data-action="sendDef">Envoyer ma définition</button></div>`;
     } else if (q.type === "dico") {
       input = `<p class="muted center">Invente une définition courte et crédible pour piéger les autres !</p>
         <div class="estimate">
           <textarea id="dico-def" maxlength="100" rows="3" placeholder="Ta fausse définition…"></textarea>
           <button class="btn primary big" data-action="sendDef">Envoyer ma définition</button></div>`;
     }
-    const label = q.type === "dico" ? "✍️ Invente une définition" : `${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}`;
+    const label = q.type === "dico" || q.type === "invent" ? "✍️ Invente une définition" : `${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}`;
     root().innerHTML = `<section class="screen player-q">
       ${header()}
       <div class="qhead"><span>${st.index + 1}/${total} · ${label}</span>
         <span class="timer" data-timer></span></div>
       <div class="timerbar"><div data-timerbar></div></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps, tu peux encore répondre</div>
-      <p class="question ${q.type === "dico" ? "dico-word" : ""}">${esc(q.q)}</p>
+      <p class="question ${q.type === "dico" || q.type === "invent" ? "dico-word" : ""}">${esc(q.q)}</p>
       ${input}
       <p id="answer-status" class="status"></p>
       <p class="timeup-msg">⏱️ Temps écoulé ! Regarde la TV…</p>
     </section>`;
 
+    if (q.type === "invent") {
+      const ta = document.getElementById("dico-def");
+      const wc = document.getElementById("wc");
+      const upd = () => { const n = wordCount(ta.value); wc.textContent = `${n} / ${INVENT_MAX_WORDS} mots`; wc.classList.toggle("over", n > INVENT_MAX_WORDS); };
+      ta.addEventListener("input", upd); upd();
+    }
     if (q.type === "estimate") {
       document.getElementById("estimate").addEventListener("keydown", (e) => {
         if (e.key === "Enter") document.querySelector("[data-action=sendEstimate]").click();
@@ -394,7 +444,7 @@ export async function playerView(code) {
     const mine = normalizeText(myAnswers[st.index]);
     root().innerHTML = `<section class="screen player-q">
       ${header()}
-      <div class="qhead"><span>${st.index + 1}/${game.questions.length} · 🗳️ Quelle est la vraie définition ?</span>
+      <div class="qhead"><span>${st.index + 1}/${game.questions.length} · 🗳️ ${q.type === "invent" ? "Quelle est la meilleure définition ?" : "Quelle est la vraie définition ?"}</span>
         <span class="timer" data-timer></span></div>
       <div class="timerbar"><div data-timerbar></div></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps pour voter</div>
@@ -411,6 +461,87 @@ export async function playerView(code) {
     updateTimeUp();
   }
 
+
+  // ───────────── Undercover de Noël ─────────────
+  function wordCard() {
+    if (!secret || secret.index !== S().index) {
+      return `<div class="card center"><p>Tu n'as pas de rôle dans cette manche.</p><p class="muted">Tu joueras à la prochaine !</p></div>`;
+    }
+    if (secret.role === "white") {
+      return `<div class="card center uc-card white"><div class="big-emoji">🧹</div>
+        <h1>Tu es le Père Fouettard</h1><p>Tu n'as <b>pas de mot</b>. Écoute les indices des autres et bluffe pour ne pas te faire repérer !</p></div>`;
+    }
+    return `<button class="card center uc-card" data-action="toggleWord">
+      <p class="muted">Ton mot secret ${wordVisible ? "(touche pour cacher)" : "(touche pour afficher)"}</p>
+      <div class="uc-word ${wordVisible ? "" : "hidden"}">${wordVisible ? esc(secret.word) : "🤫 ••••••"}</div>
+      <p class="muted small">Es-tu un Lutin ou le Père Noël ? Personne ne le sait… pas même toi !</p></button>`;
+  }
+
+  function renderUC() {
+    const st = S(); const uc = game.uc || {};
+    const name = (id) => esc(game.players?.[id]?.name || "?");
+    const amAlive = uc.alive?.[pid] === true;
+    const inRound = uc.alive && pid in uc.alive;
+    const order = (uc.order || []).filter((id) => game.players?.[id]);
+    const orderList = `<ol class="uc-order">${order.map((id) => `<li class="${uc.alive?.[id] ? "" : "dead"} ${id === pid ? "me" : ""}">${name(id)}</li>`).join("")}</ol>`;
+    let body = "";
+    if (st.phase === "uc-talk") {
+      body = `${wordCard()}
+        ${uc.note === "novote" ? `<div class="banner">Personne n'a voté : nouveau tour d'indices.</div>` : ""}
+        <div class="card"><h2>🗣️ Tour d'indices</h2>
+          <p>Dans l'ordre, chacun dit <b>un mot</b> à voix haute pour décrire son mot secret, sans le dire !</p>
+          ${orderList}${inRound && !amAlive ? `<p class="muted">Tu as été éliminé·e : tu peux regarder 👀</p>` : ""}</div>`;
+    } else if (st.phase === "vote") {
+      const alive = order.filter((id) => uc.alive?.[id]);
+      const cands = (uc.candidates?.length ? uc.candidates : alive).filter((id) => id !== pid && game.players?.[id]);
+      body = `<div class="qhead"><span>🗳️ Qui veux-tu éliminer ?</span><span class="timer" data-timer></span></div>
+        <div class="timerbar"><div data-timerbar></div></div>
+        <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps pour voter</div>
+        ${uc.candidates ? `<div class="banner">Égalité ! Second vote entre ${uc.candidates.map(name).join(" et ")}</div>` : ""}
+        ${amAlive ? `<div class="defs-vote">${cands.map((id) => `<button class="def-opt" data-action="ucVote" data-target="${id}"><b>🎯</b><span>${name(id)}</span></button>`).join("")}</div>
+          <p id="answer-status" class="status"></p>`
+          : `<div class="card center"><p>Tu ne votes pas (éliminé·e ou pas dans cette manche). Regarde la TV 👀</p></div>`}
+        ${wordCard()}`;
+    } else if (st.phase === "uc-elim" || st.phase === "uc-white") {
+      const e = uc.elim;
+      const me2 = e?.pid === pid;
+      let extra = "";
+      if (st.phase === "uc-white" && me2) {
+        extra = `<div class="card"><h2>🧹 Dernière chance !</h2><p>Devine le mot des Lutins pour gagner la manche :</p>
+          <div class="estimate"><input id="uc-guess" maxlength="40" autocomplete="off" placeholder="Le mot des lutins…">
+          <button class="btn primary big" data-action="sendGuess">Envoyer</button></div></div>`;
+      } else if (st.phase === "uc-white") {
+        extra = `<div class="card center"><p>🧹 Le Père Fouettard essaie de deviner le mot des Lutins…</p></div>`;
+      } else if (uc.guessResult && e?.role === "white") {
+        extra = `<div class="card center"><p>Le Père Fouettard a proposé « ${esc(uc.guessResult.text)} » : raté !</p></div>`;
+      }
+      body = `<div class="card center"><div class="big-emoji">${e ? ROLES[e.role].emoji : "❌"}</div>
+          <h1>${me2 ? "Tu es éliminé·e !" : `${e ? name(e.pid) : "?"} est éliminé·e`}</h1>
+          <p>C'était ${e?.role === "civil" ? "un" : "le"} <b>${e ? ROLES[e.role].name : "?"}</b></p></div>
+        ${extra}${st.phase === "uc-elim" ? wordCard() : ""}`;
+    } else if (st.phase === "reveal") {
+      const res = uc.result || {};
+      const myRole = res.roles?.[pid];
+      const pts = res.points?.[pid] || 0;
+      const W = { civil: "🧝 Les Lutins gagnent !", impostors: "🎅 Les imposteurs gagnent !", white: "🧹 Le Père Fouettard a deviné le mot !" };
+      body = `<div class="card center result ${pts ? "good" : "bad"}">
+          <h1>${W[res.winner] || ""}</h1>
+          ${myRole ? `<p>Tu étais ${myRole === "civil" ? "un" : "le"} <b>${ROLES[myRole].emoji} ${ROLES[myRole].name}</b></p>` : ""}
+          <h1>+${pts} pts</h1>
+          <p>🧝 Mot des Lutins : <b>${esc(res.civilWord || "")}</b><br>🎅 Mot du Père Noël : <b>${esc(res.underWord || "")}</b></p>
+        </div>`;
+    }
+    const step = { "uc-talk": "Tour d'indices", vote: "Vote", "uc-elim": "Élimination", "uc-white": "Père Fouettard", reveal: "Fin de manche" }[st.phase] || "";
+    root().innerHTML = `<section class="screen player-q">
+      ${header()}
+      <div class="qhead"><span>🕵️ Manche ${st.index + 1}/${game.questions?.length || 0} · ${step}</span></div>
+      ${st.paused && st.phase !== "vote" ? `<div class="banner">⏸️ Pause</div>` : ""}
+      ${body}
+    </section>`;
+    applyVoteUI();
+    updateTimeUp();
+  }
+
   function renderReveal() {
     const st = S();
     const rv = game.reveal;
@@ -420,6 +551,19 @@ export async function playerView(code) {
       return;
     }
     const r = rv.results?.[pid];
+    if (q.type === "invent") {
+      const n = r?.received || 0;
+      root().innerHTML = `<section class="screen">
+        ${header()}
+        <div class="card center result ${r?.correct ? "good" : n ? "meh" : "bad"}">
+          <div class="big-emoji">${r?.correct ? "🏆" : n ? "🙂" : "😬"}</div>
+          <h1>${r ? `+${r.points} pts` : "0 pt"}</h1>
+          <p>${n ? `Ta définition a reçu <b>${n}</b> vote${n > 1 ? "s" : ""}${r.correct ? " : la meilleure ! 🎉" : ""}` : "Ta définition n'a pas reçu de vote cette fois-ci"}</p>
+          <p class="muted">Regarde la TV pour découvrir toutes les définitions !</p>
+        </div>
+      </section>`;
+      return;
+    }
     if (q.type === "dico") {
       const lines = [];
       if (r?.knew) lines.push("Tu connaissais ce mot ! 🤓");

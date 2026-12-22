@@ -2,7 +2,11 @@ import { ensureAuth, gref, get, set, update, now } from "./firebase.js";
 import { root, esc, bindActions, toast, APP_VERSION } from "./ui.js";
 import { BANK, THEMES } from "./questions.js";
 import { WORDS } from "./dico.js";
-import { DICO_FOUND, DICO_FOOLED } from "./scoring.js";
+import { DICO_FOUND, DICO_FOOLED, INVENT_PER_VOTE } from "./scoring.js";
+import { FAKE_WORDS } from "./invent.js";
+import { PAIRS } from "./undercover.js";
+
+export const INVENT_MAX_WORDS = 20;
 
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"; // consonnes seulement : pas de mot gênant ni de confusion I/1, O/0
 const RECENT_KEY = "noelquiz:recent";
@@ -75,7 +79,9 @@ function setupView() {
         <h2>Quel jeu ?</h2>
         <div class="game-pick">
           <label><input type="radio" name="game" value="quiz" checked><span>🎄 <b>Quiz de Noël</b><br><small>QCM, vrai/faux, carte, estimation</small></span></label>
-          <label><input type="radio" name="game" value="dico"><span>📖 <b>Jeu du dictionnaire</b><br><small>Inventer de fausses définitions</small></span></label>
+          <label><input type="radio" name="game" value="dico"><span>📖 <b>Jeu du dictionnaire</b><br><small>Retrouver la vraie définition</small></span></label>
+          <label><input type="radio" name="game" value="invent"><span>🤪 <b>Le mot qui n'existe pas</b><br><small>La définition la plus drôle</small></span></label>
+          <label><input type="radio" name="game" value="undercover"><span>🕵️ <b>Undercover de Noël</b><br><small>Lutins, Père Noël, Père Fouettard</small></span></label>
         </div>
 
         <div data-for="quiz">
@@ -117,6 +123,49 @@ function setupView() {
             </select></label>
         </div>
 
+        <div data-for="invent" hidden>
+          <p class="muted">Un mot inventé (qui n'existe pas !) s'affiche. Chacun lui invente une définition en ${INVENT_MAX_WORDS} mots maximum,
+            puis tout le monde vote pour la meilleure. +${INVENT_PER_VOTE} pts par vote reçu.</p>
+          <h2>Réglages</h2>
+          <label class="field">Nombre de manches
+            <select name="icount">
+              ${[3, 5, 8, 10, 15].map((n) => `<option ${n === 5 ? "selected" : ""}>${n}</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour écrire sa définition
+            <select name="iwrite">
+              ${[45, 60, 90, 120].map((n) => `<option value="${n}" ${n === 60 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour voter
+            <select name="ivote">
+              ${[20, 30, 45, 60].map((n) => `<option value="${n}" ${n === 30 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+        </div>
+
+        <div data-for="undercover" hidden>
+          <p class="muted">Chacun reçoit un mot de Noël secret. Les 🧝 Lutins ont tous le même mot, le 🎅 Père Noël a un mot proche
+            (sans le savoir !) et le 🧹 Père Fouettard n'a pas de mot. À tour de rôle, chacun dit un indice à voix haute,
+            puis on vote pour éliminer un suspect. Il faut au moins 3 joueurs.</p>
+          <h2>Réglages</h2>
+          <label class="field">Nombre de manches
+            <select name="ucount">
+              ${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}
+            </select></label>
+          <label class="field">Pères Noël (undercover)
+            <select name="uunder">
+              <option value="auto" selected>Automatique (1, ou 2 dès 7 joueurs)</option>
+              <option value="1">1</option><option value="2">2</option>
+            </select></label>
+          <label class="field">Père Fouettard (sans mot)
+            <select name="uwhite">
+              <option value="auto" selected>Automatique (dès 5 joueurs)</option>
+              <option value="on">Toujours</option><option value="off">Jamais</option>
+            </select></label>
+          <label class="field">Temps pour voter
+            <select name="uvote">
+              ${[30, 45, 60, 90, 120].map((n) => `<option value="${n}" ${n === 60 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+        </div>
+
         <label class="check"><input type="checkbox" name="autoReveal" checked>
           Passer à l'étape suivante dès que tout le monde a répondu</label>
 
@@ -139,7 +188,13 @@ function setupView() {
     if (game === "quiz" && !themes.length) return toast("Choisis au moins un thème");
     e.target.querySelector("[type=submit]").disabled = true;
     try {
-      const code = await createGame(game === "dico" ? {
+      const code = await createGame(game === "undercover" ? {
+        game, count: Number(f.get("ucount")), durShort: Number(f.get("uvote")), durLong: 0,
+        ucUnder: f.get("uunder"), ucWhite: f.get("uwhite"), autoReveal: f.get("autoReveal") === "on",
+      } : game === "invent" ? {
+        game, count: Number(f.get("icount")), durShort: Number(f.get("ivote")), durLong: Number(f.get("iwrite")),
+        autoReveal: f.get("autoReveal") === "on",
+      } : game === "dico" ? {
         game,
         count: Number(f.get("dcount")),
         durShort: Number(f.get("dvote")),
@@ -188,7 +243,19 @@ async function createGame(opts) {
   }
 
   const questions = [], solutions = [];
-  const picked = opts.game === "dico" ? [] : shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
+  const picked = opts.game !== "quiz" ? [] : shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
+  if (opts.game === "invent") {
+    for (const [i, w] of shuffle(FAKE_WORDS).slice(0, opts.count).entries()) {
+      questions.push({ id: `i${i}`, type: "invent", q: w });
+      solutions.push({ answer: "", info: "" });
+    }
+  }
+  if (opts.game === "undercover") {
+    for (const [i, pair] of shuffle(PAIRS).slice(0, opts.count).entries()) {
+      questions.push({ id: `u${i}`, type: "uc", q: `Manche ${i + 1}` });
+      solutions.push({ answer: pair, info: "" });
+    }
+  }
   if (opts.game === "dico") {
     for (const [i, x] of shuffle(WORDS).slice(0, opts.count).entries()) {
       questions.push({ id: `d${i}`, type: "dico", q: x.w });
@@ -212,6 +279,7 @@ async function createGame(opts) {
   await set(gref(code, "meta"), {
     master: user.uid,
     game: opts.game || "quiz",
+    ...(opts.game === "undercover" ? { ucUnder: opts.ucUnder, ucWhite: opts.ucWhite } : {}),
     createdAt: now(),
     durShort: opts.durShort,
     durLong: opts.durLong,

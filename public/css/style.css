@@ -237,3 +237,27 @@ textarea { font: inherit; width: 100%; padding: 14px; border-radius: 12px; borde
 .tv-res-meta { opacity: .85; }
 .player-q > p.muted { color: #cfe3d8; }
 .version { text-align: center; color: rgba(255,255,255,.45); font-size: .8rem; margin: 4px 0 0; }
+
+/* ───────── Le mot qui n'existe pas / Undercover ───────── */
+.wc { text-align: right; margin: 0; }
+.wc.over { color: #ffb3b3; font-weight: 700; }
+.timeup .defs-vote { pointer-events: none; opacity: .5; }
+button.card { border: 0; width: 100%; font: inherit; color: inherit; cursor: pointer; }
+.uc-card .uc-word { font-size: 2.2rem; font-weight: 800; color: var(--red); margin: 8px 0; }
+.uc-card .uc-word.hidden { color: var(--muted); letter-spacing: .1em; }
+.uc-card.white { background: #2b2b3a; color: #fff; }
+.uc-card.white h1 { color: #fff; }
+.small { font-size: .8rem; }
+.uc-order { padding-left: 1.4em; margin: 6px 0; }
+.uc-order li { padding: 3px 0; font-weight: 600; }
+.uc-order li.dead, .players li.dead .pname { text-decoration: line-through; opacity: .5; }
+.uc-order li.me { color: var(--red); }
+.tv-order { display: flex; flex-wrap: wrap; gap: .6em; justify-content: center; list-style: none; padding: 0; margin: .6em 0; counter-reset: n; }
+.tv-order li { background: rgba(255,255,255,.12); border-radius: 999px; padding: .35em 1em; font-size: 1.3em; font-weight: 700; color: #fff; counter-increment: n; }
+.tv-order li::before { content: counter(n) ". "; color: var(--gold); }
+.tv-order li.dead { opacity: .35; text-decoration: line-through; }
+.tv-roles { text-align: center; font-size: 1.3em; color: #fff; }
+.uc-big { text-align: center; font-size: 3em; font-weight: 800; color: var(--gold); margin: .2em 0; }
+.uc-roles-grid { display: flex; flex-wrap: wrap; gap: .6em; justify-content: center; }
+.uc-roles-grid span { background: rgba(255,255,255,.12); border-radius: 12px; padding: .4em .8em; font-size: 1.2em; color: #fff; }
+.controls > .card { grid-column: 1 / -1; margin: 0; }

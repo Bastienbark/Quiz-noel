@@ -106,3 +106,41 @@ export function scoreDico(options, votes, knew = []) {
   for (const x of Object.values(res)) x.correct = x.found || x.knew;
   return res;
 }
+
+// ───────── Le mot qui n'existe pas ─────────
+export const INVENT_PER_VOTE = 100; // par vote reçu pour sa définition
+
+// Définitions des joueurs (identiques fusionnées), mélangées
+export function buildInventOptions(answers, random = Math.random) {
+  const byText = new Map();
+  for (const [pid, a] of Object.entries(answers || {})) {
+    const text = String(a?.v || "").trim();
+    const key = normalizeText(text);
+    if (!key) continue;
+    if (byText.has(key)) byText.get(key).owners.push(pid);
+    else byText.set(key, { text, real: false, owners: [pid] });
+  }
+  const options = [...byText.values()];
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+  return options;
+}
+
+export function scoreInvent(options, votes) {
+  const res = {};
+  const r = (pid) => (res[pid] ??= { points: 0, received: 0, vote: null, correct: false });
+  for (const [pid, vote] of Object.entries(votes || {})) {
+    const opt = options[vote?.v];
+    if (!opt || opt.owners.includes(pid)) continue;
+    r(pid).vote = vote.v;
+    for (const o of opt.owners) { r(o).received += 1; r(o).points += INVENT_PER_VOTE; }
+  }
+  const best = Math.max(0, ...Object.values(res).map((x) => x.received));
+  for (const x of Object.values(res)) x.correct = best > 0 && x.received === best; // meilleure(s) définition(s)
+  return res;
+}
+
+// Nombre de mots d'un texte
+export const wordCount = (t) => String(t || "").trim().split(/\s+/).filter(Boolean).length;

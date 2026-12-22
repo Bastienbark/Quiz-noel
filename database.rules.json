@@ -54,8 +54,28 @@
             "$pid": {
               ".read": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid",
               ".write": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid && root.child('games/' + $code + '/state/phase').val() === 'vote' && root.child('games/' + $code + '/state/qkey').val() === $q",
-              ".validate": "newData.child('v').isNumber()"
+              ".validate": "newData.child('v').isNumber() || newData.child('v').isString()"
             }
+          }
+        },
+        "uc": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "secrets": {
+          ".read": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          "$pid": {
+            ".read": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid"
+          }
+        },
+        "guess": {
+          ".read": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          "$pid": {
+            ".read": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid",
+            ".write": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid && root.child('games/' + $code + '/state/phase').val() === 'uc-white' && root.child('games/' + $code + '/uc/elim/pid').val() === $pid",
+            ".validate": "newData.child('v').isString() && newData.child('v').val().length <= 40"
           }
         }
       }
