@@ -1,12 +1,12 @@
-import { ensureAuth, gref, get, update, onValue, subscribeGame, now } from "./firebase.js";
+import { ensureAuth, gref, get, set, update, onValue, subscribeGame, now } from "./firebase.js";
 import {
   root, esc, bindActions, toast, joinUrl, tvUrl, qrSvg, copyText, shareLink,
-  startTicker, timeLeft, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
+  startTicker, timeLeft, deletedScreen, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
 import { scoreAnswers, buildDicoOptions, scoreDico } from "./scoring.js";
 import { loadWorld, makeGeo } from "./map.js";
-import { rememberGame } from "./home.js";
+import { rememberGame, forgetGame } from "./home.js";
 
 export async function masterView(code) {
   const user = await ensureAuth();
@@ -38,7 +38,10 @@ export async function masterView(code) {
   const S = () => game.state || {};
   const save = (patch) => update(gref(code), patch);
 
+  let deleted = false;
   subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
+    if (deleted) return;
+    if (g.meta === null) { deleted = true; forgetGame(code); root().innerHTML = deletedScreen(code); return; }
     game = g;
     watchAnswers();
     syncAnswered();
@@ -243,6 +246,19 @@ export async function masterView(code) {
       if (i < game.questions.length) startQuestion(i);
       else save({ "state/phase": "end" });
     },
+    deleteGame: async () => {
+      if (!confirm(`Supprimer définitivement la partie ${code} ?\n\nLes joueurs, les réponses et les scores seront effacés. Cette action est irréversible.`)) return;
+      deleted = true;
+      try {
+        await set(gref(code), null);
+        forgetGame(code);
+        location.href = "./";
+      } catch (e) {
+        console.error(e);
+        deleted = false;
+        toast("Suppression impossible : vérifie les règles Firebase", 5000);
+      }
+    },
     end: () => { if (confirm("Terminer la partie et afficher le podium ?")) save({ "state/phase": "end", "state/paused": false, "state/breakScreen": false }); },
     removePlayer: (el) => {
       const p = game.players?.[el.dataset.id];
@@ -334,6 +350,7 @@ export async function masterView(code) {
       <button class="btn ghost" data-action="share">🔗 Lien joueurs</button>
       ${st.phase !== "lobby" && st.phase !== "end" ? `<button class="btn ghost danger" data-action="end">Terminer</button>` : ""}
     </div>`;
+    const delBtn = `<button class="btn ghost danger" data-action="deleteGame">🗑️ Supprimer la partie</button>`;
 
     if (st.phase === "lobby" || !st.phase) {
       root().innerHTML = `<section class="screen">
@@ -352,6 +369,7 @@ export async function masterView(code) {
           ${playersList({ removable: true })}
         </div>
         <button class="btn primary big" data-action="start">🚀 Lancer ${isDico ? "le jeu du dictionnaire" : "le quiz"} (${total} ${unit}s)</button>
+        ${delBtn}
       </section>`;
       return;
     }
@@ -361,6 +379,7 @@ export async function masterView(code) {
         <h1 class="title small">🏆 Partie terminée</h1>
         <div class="card">${playersList()}</div>
         <a class="btn primary" href="./">Nouvelle partie</a>
+        ${delBtn}
       </section>`;
       return;
     }
@@ -397,6 +416,7 @@ export async function masterView(code) {
           ${playersList({ withAnswers: st.phase !== "scores" })}
         </div>
         ${tools}
+        ${delBtn}
       </section>`;
       return;
     }
@@ -420,6 +440,7 @@ export async function masterView(code) {
         ${playersList({ withAnswers: st.phase !== "scores" })}
       </div>
       ${tools}
+      ${delBtn}
     </section>`;
   }
 }

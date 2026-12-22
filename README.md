@@ -44,6 +44,10 @@ Ouvre `http://localhost:8080`. Pour tester avec de vrais téléphones, il faut u
    - **⏭️ Passer la question** : passe directement à la suivante, sans révéler la réponse ni attribuer de points (pratique pour une question trop dure ou déjà connue).
 5. La réponse est révélée automatiquement à la fin du chrono, ou dès que tous les joueurs connectés ont répondu (option réglable).
 
+### Supprimer une partie
+
+Le maître du jeu dispose d'un bouton **🗑️ Supprimer la partie**, en bas de son écran, à tout moment de la partie. Après confirmation, la partie est effacée de la base (joueurs, réponses, scores), et les téléphones des joueurs comme la TV affichent « Partie supprimée ».
+
 ### Reconnexion
 
 Un joueur qui a perdu la page (batterie vide, onglet fermé, téléphone changé) rouvre le lien ou saisit le code. L'écran **« Qui es-tu ? »** liste les joueurs déjà déclarés : il touche son prénom et retrouve la partie en cours, avec son score. Si le prénom est encore marqué comme connecté ailleurs, l'appli demande confirmation, puis l'ancien appareil est déconnecté.

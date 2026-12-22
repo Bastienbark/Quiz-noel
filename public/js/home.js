@@ -4,7 +4,7 @@ import { BANK, THEMES } from "./questions.js";
 import { WORDS } from "./dico.js";
 import { DICO_FOUND, DICO_FOOLED } from "./scoring.js";
 
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans I ni O (évite les confusions)
+const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"; // consonnes seulement : pas de mot gênant ni de confusion I/1, O/0
 const RECENT_KEY = "noelquiz:recent";
 
 export function rememberGame(code, role) {
@@ -12,6 +12,14 @@ export function rememberGame(code, role) {
     const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").filter((g) => g.code !== code);
     list.unshift({ code, role, at: Date.now() });
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 5)));
+  } catch { /* stockage indisponible */ }
+}
+
+export function forgetGame(code) {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").filter((g) => g.code !== code);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    localStorage.removeItem(`noelquiz:${code}:pid`);
   } catch { /* stockage indisponible */ }
 }
 

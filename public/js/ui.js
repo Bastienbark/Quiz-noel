@@ -119,5 +119,15 @@ export function sortedPlayers(game) {
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
 
+// Écran affiché quand le maître du jeu a supprimé la partie
+export function deletedScreen(code) {
+  return `<section class="screen center">
+    <div class="big-emoji">🗑️</div>
+    <h1>Partie ${esc(code)} supprimée</h1>
+    <p>Le maître du jeu a supprimé cette partie.</p>
+    <a class="btn primary" href="./">Retour à l'accueil</a>
+  </section>`;
+}
+
 export const PIN_COLORS = ["#e63946", "#2a9d8f", "#f4a261", "#457b9d", "#9b5de5", "#f15bb5",
   "#00bbf9", "#8ac926", "#ff924c", "#6a4c93", "#1982c4", "#c9184a"];

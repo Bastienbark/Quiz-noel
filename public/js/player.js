@@ -1,7 +1,7 @@
 import { db, ref, ensureAuth, gref, get, set, update, push, onValue, onDisconnect, subscribeGame, now } from "./firebase.js";
 import {
   root, esc, bindActions, toast, startTicker, timeLeft, TYPE_LABEL, LETTERS,
-  playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
+  playerAnswerText, sortedPlayers, deletedScreen, isOnline, TIMED_PHASES,
 } from "./ui.js";
 import { normalizeText } from "./scoring.js";
 import { THEMES } from "./questions.js";
@@ -65,7 +65,15 @@ export async function playerView(code) {
     render();
   }
 
+  let gone = false;
   subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
+    if (gone) return;
+    if (g.meta === null) { // partie supprimée par le maître du jeu
+      gone = true;
+      try { localStorage.removeItem(`noelquiz:${code}:pid`); } catch { /* */ }
+      root().innerHTML = deletedScreen(code);
+      return;
+    }
     game = g;
     // Retiré par le MJ, ou repris sur un autre appareil ?
     if (pid && game.players) {
@@ -224,6 +232,7 @@ export async function playerView(code) {
 
   // ───────────── Rendu ─────────────
   function render() {
+    if (gone) return;
     const st = S();
     const p = me();
     let key;

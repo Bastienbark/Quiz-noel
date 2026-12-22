@@ -1,7 +1,7 @@
 import { ensureAuth, gref, get, subscribeGame } from "./firebase.js";
 import {
   root, esc, bindActions, startTicker, joinUrl, qrSvg, TYPE_LABEL, LETTERS,
-  playerAnswerText, sortedPlayers, PIN_COLORS, TIMED_PHASES,
+  playerAnswerText, sortedPlayers, deletedScreen, PIN_COLORS, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
@@ -18,7 +18,15 @@ export async function tvView(code) {
   let lastKey = null;
   const S = () => game.state || {};
 
+  let gone = false;
   subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
+    if (gone) return;
+    if (g.meta === null) { // partie supprimée par le maître du jeu
+      gone = true;
+      try { localStorage.removeItem(`noelquiz:${code}:pid`); } catch { /* */ }
+      root().innerHTML = deletedScreen(code);
+      return;
+    }
     game = g;
     render();
     updateLive();
@@ -37,6 +45,7 @@ export async function tvView(code) {
   }
 
   function render() {
+    if (gone) return;
     const st = S();
     let key;
     if (st.breakScreen) key = "break";
