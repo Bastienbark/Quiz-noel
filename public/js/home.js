@@ -39,8 +39,8 @@ export function homeView() {
   const recent = recentGames();
   root().innerHTML = `
     <section class="screen home">
-      <h1 class="title">🎄 Quiz de Noël</h1>
-      <p class="subtitle">Le quiz en famille, chacun sur son téléphone.</p>
+      <h1 class="title">🎄 Jingle Games</h1>
+      <p class="subtitle">Les jeux de Noël en famille, chacun sur son téléphone.</p>
 
       <form class="card" id="join-form">
         <h2>Rejoindre une partie</h2>

@@ -1,4 +1,4 @@
-# 🎄 Quiz de Noël
+# 🎄 Jingle Games
 
 Un quiz de Noël familial sous forme de PWA. Un **maître du jeu** pilote la partie depuis son téléphone, chaque **joueur** répond sur le sien et un **écran TV** affiche les questions et les scores.
 

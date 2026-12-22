@@ -91,8 +91,9 @@ export async function createMap(el, { interactive = false, onPick, view = null }
     return { k: kk, tx, ty };
   }
 
+  let zoom = null;
   if (interactive) {
-    const zoom = d3.zoom().scaleExtent([1, 12]).translateExtent([[0, 0], [W, H]])
+    zoom = d3.zoom().scaleExtent([1, 12]).translateExtent([[0, 0], [W, H]])
       .on("zoom", (e) => { g.attr("transform", e.transform); k = e.transform.k; draw(); });
     svg.call(zoom).on("dblclick.zoom", null);
     if (view) { const t = viewTransform(view); svg.call(zoom.transform, d3.zoomIdentity.translate(t.tx, t.ty).scale(t.k)); }
@@ -109,6 +110,18 @@ export async function createMap(el, { interactive = false, onPick, view = null }
   if (!interactive && view) { const t = viewTransform(view); k = t.k; g.attr("transform", `translate(${t.tx},${t.ty}) scale(${t.k})`); draw(); }
 
   return {
+    // Adapte le zoom à la taille réelle de la carte (plein écran, portrait/paysage) : la carte remplit tout l'espace
+    fitContainer() {
+      if (!zoom) return;
+      const r = svg.node().getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const s = Math.min(r.width / W, r.height / H);
+      const vw = r.width / s, vh = r.height / s;
+      const kmin = Math.max(vw / W, vh / H);
+      zoom.extent([[(W - vw) / 2, (H - vh) / 2], [(W + vw) / 2, (H + vh) / 2]]).scaleExtent([kmin, 12 * kmin]);
+      const cur = d3.zoomTransform(svg.node());
+      svg.call(zoom.scaleTo, Math.max(cur.k, kmin));
+    },
     setMarkers(list) { markers = list || []; draw(); },
     highlight(name) { land.classed("hl", (d) => d.properties.name === name); },
     // Zoom automatique pour cadrer une liste de points {lat, lon}

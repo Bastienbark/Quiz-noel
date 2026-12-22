@@ -239,6 +239,8 @@ export async function playerView(code) {
       }
       submit(text.slice(0, 140));
     },
+    fsOpen: () => openMapFs(),
+    fsClose: () => closeMapFs(),
     toggleWord: () => { wordVisible = !wordVisible; lastKey = null; render(); },
     ucVote: (el) => submitVote(el.dataset.target),
     sendGuess: async () => {
@@ -254,6 +256,35 @@ export async function playerView(code) {
       pendingPin = null;
       submit(pin);
     },
+  });
+
+  // ── Carte en plein écran (et en paysage si le téléphone le permet) ──
+  function openMapFs() {
+    const wrap = document.getElementById("map-wrap");
+    if (!wrap) return;
+    wrap.classList.add("fs");
+    document.body.classList.add("no-scroll");
+    refitMap();
+    const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+    if (req) Promise.resolve(req.call(wrap)).then(() => screen.orientation?.lock?.("landscape")).catch(() => {}).finally(refitMap);
+  }
+  function closeMapFs() {
+    document.getElementById("map-wrap")?.classList.remove("fs");
+    document.body.classList.remove("no-scroll");
+    try { screen.orientation?.unlock?.(); } catch { /* */ }
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    refitMap();
+  }
+  // recalcule le zoom quand la taille de la carte change (rotation, plein écran…)
+  function refitMap() { requestAnimationFrame(() => requestAnimationFrame(() => map?.fitContainer?.())); }
+  addEventListener("resize", refitMap);
+  // geste « retour » ou touche Échap : le navigateur quitte le plein écran → on referme l'overlay
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) {
+      document.getElementById("map-wrap")?.classList.remove("fs");
+      document.body.classList.remove("no-scroll");
+    }
+    refitMap();
   });
 
   function claimWithCheck(id) {
@@ -280,6 +311,7 @@ export async function playerView(code) {
     else if (st.phase === "vote") key = `v|${st.index}|${game.vote?.index}`;
     else key = `${st.phase}|${st.index}|${JSON.stringify(game.scores || {})}|${JSON.stringify(sortedPlayers(game).map((x) => x.name))}|${game.reveal?.index}`;
     if (key === lastKey) return;
+    if (document.getElementById("map-wrap")?.classList.contains("fs")) closeMapFs(); // l'écran change : on sort du plein écran
     if (key.startsWith("q|")) pendingPin = null; // nouvelle question
     lastKey = key;
     map = null;
@@ -381,8 +413,19 @@ export async function playerView(code) {
         <button class="btn primary big" data-action="sendEstimate">Valider</button></div>`;
     } else if (q.type === "map") {
       input = `<p class="muted center">Touche la carte pour placer ton repère (pince pour zoomer).</p>
-        <div id="map" class="map-box"><p class="muted center">Chargement de la carte…</p></div>
-        <button id="map-send" class="btn primary big" data-action="sendPin" disabled>Valider mon repère</button>`;
+        <div id="map-wrap" class="map-wrap">
+          <div class="map-fs-bar">
+            ${q.flag ? `<img class="flag mini" src="${flagUrl(q.flag)}" alt="">` : ""}
+            <span class="fs-q">${esc(q.q)}</span>
+            <span class="timer" data-timer></span>
+            <button class="fs-close" data-action="fsClose" aria-label="Quitter le plein écran">✕</button>
+          </div>
+          <div id="map" class="map-box"><p class="muted center">Chargement de la carte…</p></div>
+          <div class="map-actions">
+            <button class="btn fs-open" data-action="fsOpen">⛶ Plein écran</button>
+            <button id="map-send" class="btn primary big" data-action="sendPin" disabled>Valider mon repère</button>
+          </div>
+        </div>`;
     } else if (q.type === "invent") {
       input = `<p class="muted center">Ce mot n'existe pas ! Invente-lui la définition la plus drôle ou la plus crédible (${INVENT_MAX_WORDS} mots max).</p>
         <div class="estimate">

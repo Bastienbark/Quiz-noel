@@ -1,6 +1,6 @@
 import { now } from "./firebase.js";
 
-export const APP_VERSION = "v8";
+export const APP_VERSION = "v9";
 export const root = () => document.getElementById("app");
 
 export function esc(s) {

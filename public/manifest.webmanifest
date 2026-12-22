@@ -1,7 +1,7 @@
 {
-  "name": "Quiz de Noël",
-  "short_name": "Quiz Noël",
-  "description": "Le quiz de Noël en famille, chacun sur son téléphone.",
+  "name": "Jingle Games",
+  "short_name": "Jingle Games",
+  "description": "Les jeux de Noël en famille, chacun sur son téléphone.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

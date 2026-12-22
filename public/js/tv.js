@@ -103,7 +103,7 @@ export async function tvView(code) {
     const list = sortedPlayers(game);
     const url = joinUrl(code);
     root().innerHTML = `<section class="screen tv-lobby">${fsBtn}
-      <h1 class="huge">🎄 Quiz de Noël 🎄</h1>
+      <h1 class="huge">🎄 Jingle Games 🎄</h1>
       <div class="lobby-grid">
         <div class="qr big">${qrSvg(url)}</div>
         <div>
