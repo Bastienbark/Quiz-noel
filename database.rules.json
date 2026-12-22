@@ -42,6 +42,20 @@
               ".validate": "newData.hasChild('v')"
             }
           }
+        },
+        "vote": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "votes": {
+          ".read": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          "$q": {
+            "$pid": {
+              ".read": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid",
+              ".write": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid && root.child('games/' + $code + '/state/phase').val() === 'vote' && root.child('games/' + $code + '/state/qkey').val() === $q",
+              ".validate": "newData.child('v').isNumber()"
+            }
+          }
         }
       }
     }

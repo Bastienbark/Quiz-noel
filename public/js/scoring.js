@@ -51,3 +51,58 @@ export function scoreAnswers(q, sol, answers, geo) {
   }
   return res;
 }
+
+// ───────── Jeu du dictionnaire ─────────
+export const DICO_FOUND = 100;  // a voté pour la vraie définition
+export const DICO_FOOLED = 50;  // par joueur piégé par sa fausse définition
+export const DICO_KNEW = 100;   // a écrit (presque) mot pour mot la vraie définition
+
+export const normalizeText = (t) => String(t || "").toLowerCase().normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Construit la liste mélangée des définitions à voter.
+ * @param realDef  la vraie définition
+ * @param answers  { [pid]: { v: "définition inventée" } }
+ * @returns { options: [{ text, real, owners: [pid] }], knew: [pid] }
+ */
+export function buildDicoOptions(realDef, answers, random = Math.random) {
+  const real = normalizeText(realDef);
+  const knew = [];
+  const byText = new Map();
+  for (const [pid, a] of Object.entries(answers || {})) {
+    const text = String(a?.v || "").trim();
+    const key = normalizeText(text);
+    if (!key) continue;
+    if (key === real) { knew.push(pid); continue; }
+    if (byText.has(key)) byText.get(key).owners.push(pid);
+    else byText.set(key, { text, real: false, owners: [pid] });
+  }
+  const options = [{ text: realDef, real: true, owners: [] }, ...byText.values()];
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+  return { options, knew };
+}
+
+/**
+ * @param options  sortie de buildDicoOptions
+ * @param votes    { [pid]: { v: index de l'option choisie } }
+ * @param knew     joueurs ayant écrit la vraie définition
+ */
+export function scoreDico(options, votes, knew = []) {
+  const res = {};
+  const r = (pid) => (res[pid] ??= { points: 0, found: false, knew: false, fooled: 0, vote: null });
+  for (const pid of knew) { r(pid).knew = true; r(pid).points += DICO_KNEW; }
+  for (const [pid, vote] of Object.entries(votes || {})) {
+    const opt = options[vote?.v];
+    if (!opt || opt.owners.includes(pid)) continue; // pas de vote pour sa propre définition
+    if (opt.real && knew.includes(pid)) continue;     // déjà récompensé pour l'avoir écrite
+    r(pid).vote = vote.v;
+    if (opt.real) { r(pid).found = true; r(pid).points += DICO_FOUND; }
+    else for (const o of opt.owners) { r(o).fooled += 1; r(o).points += DICO_FOOLED; }
+  }
+  for (const x of Object.values(res)) x.correct = x.found || x.knew;
+  return res;
+}

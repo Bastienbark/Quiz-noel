@@ -52,9 +52,11 @@ export async function shareLink(url, title) {
   copyText(url);
 }
 
-// Temps restant (ms) d'une question
+export const TIMED_PHASES = ["question", "vote"];
+
+// Temps restant (ms) d'une question ou d'un vote
 export function timeLeft(state) {
-  if (!state || state.phase !== "question") return 0;
+  if (!state || !TIMED_PHASES.includes(state.phase)) return 0;
   if (state.paused) return Math.max(0, state.remaining ?? 0);
   return Math.max(0, (state.endsAt ?? 0) - now());
 }
@@ -66,7 +68,7 @@ export function startTicker(getState) {
     const left = timeLeft(st);
     const frac = st?.duration ? left / st.duration : 0;
     document.querySelectorAll("[data-timer]").forEach((el) => {
-      el.textContent = st?.phase === "question" ? Math.ceil(left / 1000) : "";
+      el.textContent = TIMED_PHASES.includes(st?.phase) ? Math.ceil(left / 1000) : "";
       el.classList.toggle("urgent", left > 0 && left < 5000 && !st.paused);
     });
     document.querySelectorAll("[data-timerbar]").forEach((el) => {
@@ -77,7 +79,7 @@ export function startTicker(getState) {
   return setInterval(tick, 200);
 }
 
-export const TYPE_LABEL = { qcm: "QCM", vf: "Vrai ou faux", estimate: "Estimation", map: "Sur la carte" };
+export const TYPE_LABEL = { qcm: "QCM", vf: "Vrai ou faux", estimate: "Estimation", map: "Sur la carte", dico: "Dictionnaire" };
 export const LETTERS = ["A", "B", "C", "D"];
 
 // Texte de la bonne réponse
@@ -87,6 +89,7 @@ export function answerText(q, sol) {
     case "vf": return sol.answer ? "Vrai" : "Faux";
     case "estimate": return `${sol.answer}${q.unit ? " " + q.unit : ""}`;
     case "map": return sol.answer.label;
+    case "dico": return sol.answer;
     default: return "";
   }
 }
@@ -99,6 +102,7 @@ export function playerAnswerText(q, v) {
     case "vf": return v ? "Vrai" : "Faux";
     case "estimate": return `${v}${q.unit ? " " + q.unit : ""}`;
     case "map": return "📍 repère placé";
+    case "dico": return `« ${v} »`;
     default: return String(v);
   }
 }

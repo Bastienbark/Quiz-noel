@@ -205,3 +205,34 @@ body.tv .screen { max-width: none; padding: 2.5vh 4vw; min-height: 100vh; color:
 .step.s1 .block { height: 30vh; background: var(--gold); }
 .step.s2 .block { height: 22vh; }
 .step.s3 .block { height: 16vh; }
+
+/* ───────── Jeu du dictionnaire ───────── */
+.game-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.game-pick label { position: relative; }
+.game-pick input { position: absolute; opacity: 0; }
+.game-pick span { display: block; border: 2px solid #cfd8d2; border-radius: 12px; padding: 12px; text-align: center; cursor: pointer; line-height: 1.3; }
+.game-pick small { color: var(--muted); }
+.game-pick input:checked + span { border-color: var(--red); background: #fdecee; }
+textarea { font: inherit; width: 100%; padding: 14px; border-radius: 12px; border: 2px solid #cfd8d2; resize: vertical; }
+.dico-word { font-size: 2rem; text-align: center; letter-spacing: .02em; }
+.card .dico-word { font-size: 1.6rem; }
+.defs-vote { display: flex; flex-direction: column; gap: 10px; }
+.def-opt { display: flex; gap: 12px; align-items: center; text-align: left; border: 0; border-radius: 14px; padding: 14px;
+  font: inherit; font-weight: 600; background: var(--card); color: var(--ink); cursor: pointer; box-shadow: 0 4px 0 rgba(0,0,0,.25); }
+.def-opt b { background: var(--bg2); color: #fff; border-radius: 8px; padding: 2px 10px; flex: none; }
+.def-opt.selected { outline: 5px solid var(--gold); }
+.def-opt:disabled { opacity: .45; cursor: default; }
+.defs { padding-left: 1.3em; margin: 0; }
+.defs li { margin: 8px 0; }
+.defs li span { display: block; font-weight: 600; }
+.defs li small { color: var(--muted); }
+.defs li.real span { color: var(--green); }
+.dico-huge { font-size: 5em; font-weight: 800; color: var(--gold); text-align: center; margin: .2em 0; }
+.tv-defs { font-size: 1.5em; color: #fff; max-width: 1200px; margin: .5em auto; width: 100%; }
+.tv-defs li { background: rgba(255,255,255,.1); border-radius: 12px; padding: .4em .8em; margin: .35em 0; }
+.tv-results { display: flex; flex-direction: column; gap: .5em; max-width: 1200px; margin: 0 auto; width: 100%; }
+.tv-res { background: rgba(255,255,255,.1); border-radius: 12px; padding: .5em .9em; }
+.tv-res.real { background: var(--gold); color: var(--ink); }
+.tv-res-text { font-size: 1.4em; font-weight: 700; }
+.tv-res-meta { opacity: .85; }
+.player-q > p.muted { color: #cfe3d8; }

@@ -50,6 +50,16 @@ Un joueur qui a perdu la page (batterie vide, onglet fermé, téléphone changé
 
 Pour le maître du jeu, l'accueil propose la section **« Mes parties récentes »**. Seul l'appareil qui a créé la partie peut la piloter.
 
+## Jeu du dictionnaire
+
+À la création de la partie, le maître du jeu choisit **Quiz de Noël** ou **Jeu du dictionnaire**. Dans le jeu du dictionnaire :
+
+1. Un mot rare s'affiche sur la TV. Chaque joueur invente une fausse définition sur son téléphone.
+2. Les fausses définitions sont mélangées avec la vraie, qui est volontairement très courte et simple. Chacun vote pour celle qu'il croit vraie. On ne peut pas voter pour la sienne.
+3. La TV révèle la vraie définition, qui a inventé quoi et qui a voté pour quoi.
+
+Points : **+100** si tu trouves la vraie définition, **+50** par joueur piégé par la tienne, **+100** si tu as écrit la vraie définition. Les 54 mots sont dans `public/js/dico.js`.
+
 ## Points
 
 | Type | Calcul |

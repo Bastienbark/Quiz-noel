@@ -1,8 +1,9 @@
 import { db, ref, ensureAuth, gref, get, set, update, push, onValue, onDisconnect, subscribeGame, now } from "./firebase.js";
 import {
   root, esc, bindActions, toast, startTicker, timeLeft, TYPE_LABEL, LETTERS,
-  playerAnswerText, sortedPlayers, isOnline,
+  playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
 } from "./ui.js";
+import { normalizeText } from "./scoring.js";
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
 import { rememberGame } from "./home.js";
@@ -23,6 +24,7 @@ export async function playerView(code) {
   let map = null;          // carte interactive en cours
   let pendingPin = null;   // repère placé mais pas encore validé
   const myAnswers = {};    // index → valeur envoyée
+  const myVotes = {};      // index → option votée (jeu du dictionnaire)
   let presenceRef = null;
 
   const S = () => game.state || {};
@@ -63,7 +65,7 @@ export async function playerView(code) {
     render();
   }
 
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
     game = g;
     // Retiré par le MJ, ou repris sur un autre appareil ?
     if (pid && game.players) {
@@ -95,10 +97,43 @@ export async function playerView(code) {
   // Après un rechargement, retrouve sa réponse à la question en cours
   async function loadMyAnswer() {
     const st = S();
-    if (!pid || st.phase !== "question" || st.index in myAnswers) return;
-    myAnswers[st.index] = undefined;
-    const v = (await get(gref(code, `answers/${st.index}/${pid}`))).val();
-    if (v) { myAnswers[st.index] = v.v; applyAnswerUI(); }
+    if (!pid || !TIMED_PHASES.includes(st.phase)) return;
+    const i = st.index;
+    if (!(i in myAnswers)) {
+      myAnswers[i] = undefined;
+      const v = (await get(gref(code, `answers/${i}/${pid}`))).val();
+      if (v) { myAnswers[i] = v.v; applyAnswerUI(); if (S().phase === "vote") { lastKey = null; render(); } }
+    }
+    if (st.phase === "vote" && !(i in myVotes)) {
+      myVotes[i] = undefined;
+      const v = (await get(gref(code, `votes/${i}/${pid}`))).val();
+      if (v) { myVotes[i] = v.v; applyVoteUI(); }
+    }
+  }
+
+  async function submitVote(opt) {
+    const st = S();
+    if (st.phase !== "vote") return;
+    if (timeLeft(st) <= 0) return toast("Trop tard ! ⏱️");
+    try {
+      await set(gref(code, `votes/${st.index}/${pid}`), { v: opt });
+      myVotes[st.index] = opt;
+      applyVoteUI();
+      if (navigator.vibrate) navigator.vibrate(40);
+    } catch (e) {
+      console.error(e);
+      toast("Vote non enregistré, réessaie");
+    }
+  }
+
+  function applyVoteUI() {
+    const st = S();
+    if (st.phase !== "vote") return;
+    const v = myVotes[st.index];
+    document.querySelectorAll("[data-opt]").forEach((b) => b.classList.toggle("selected", Number(b.dataset.opt) === v));
+    const status = document.getElementById("answer-status");
+    if (status) status.innerHTML = v === undefined ? "" :
+      `🗳️ Vote enregistré<br><span class="muted">Tu peux changer d'avis jusqu'à la fin du temps.</span>`;
   }
 
   async function submit(value) {
@@ -131,6 +166,10 @@ export async function playerView(code) {
       status.innerHTML = v === undefined ? "" :
         `✅ Réponse envoyée : <b>${esc(playerAnswerText(q, v))}</b><br><span class="muted">Tu peux changer d'avis jusqu'à la fin du temps.</span>`;
     }
+    if (q.type === "dico") {
+      const input = document.getElementById("dico-def");
+      if (input && v !== undefined && input.value === "") input.value = v;
+    }
     if (q.type === "estimate") {
       const input = document.getElementById("estimate");
       if (input && v !== undefined && input.value === "") input.value = v;
@@ -147,7 +186,7 @@ export async function playerView(code) {
     const st = S();
     const sec = document.querySelector(".screen.player-q");
     if (!sec) return;
-    const up = st.phase === "question" && timeLeft(st) <= 0;
+    const up = TIMED_PHASES.includes(st.phase) && timeLeft(st) <= 0;
     sec.classList.toggle("timeup", up);
   }
 
@@ -161,6 +200,12 @@ export async function playerView(code) {
       if (raw === "" || !Number.isFinite(n)) return toast("Entre un nombre");
       submit(n);
     },
+    sendDef: () => {
+      const text = document.getElementById("dico-def").value.replace(/\s+/g, " ").trim();
+      if (text.length < 2) return toast("Écris une définition");
+      submit(text.slice(0, 100));
+    },
+    vote: (el) => submitVote(Number(el.dataset.opt)),
     sendPin: () => {
       if (!pendingPin) return toast("Touche la carte pour placer ton repère");
       const pin = pendingPin;
@@ -185,6 +230,7 @@ export async function playerView(code) {
     if (!p) key = `choose|${JSON.stringify(sortedPlayers(game).map((x) => [x.id, x.name, x.online]))}`;
     else if (st.breakScreen) key = "break";
     else if (st.phase === "question") key = `q|${st.index}`;
+    else if (st.phase === "vote") key = `v|${st.index}|${game.vote?.index}`;
     else key = `${st.phase}|${st.index}|${JSON.stringify(game.scores || {})}|${JSON.stringify(sortedPlayers(game).map((x) => x.name))}|${game.reveal?.index}`;
     if (key === lastKey) return;
     if (key.startsWith("q|")) pendingPin = null; // nouvelle question
@@ -208,6 +254,7 @@ export async function playerView(code) {
     }
     switch (st.phase) {
       case "question": return renderQuestion();
+      case "vote": return renderVote();
       case "reveal": return renderReveal();
       case "scores": return renderScores();
       case "end": return renderEnd();
@@ -288,14 +335,20 @@ export async function playerView(code) {
       input = `<p class="muted center">Touche la carte pour placer ton repère (pince pour zoomer).</p>
         <div id="map" class="map-box"><p class="muted center">Chargement de la carte…</p></div>
         <button id="map-send" class="btn primary big" data-action="sendPin" disabled>Valider mon repère</button>`;
+    } else if (q.type === "dico") {
+      input = `<p class="muted center">Invente une définition courte et crédible pour piéger les autres !</p>
+        <div class="estimate">
+          <textarea id="dico-def" maxlength="100" rows="3" placeholder="Ta fausse définition…"></textarea>
+          <button class="btn primary big" data-action="sendDef">Envoyer ma définition</button></div>`;
     }
+    const label = q.type === "dico" ? "✍️ Invente une définition" : `${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}`;
     root().innerHTML = `<section class="screen player-q">
       ${header()}
-      <div class="qhead"><span>${st.index + 1}/${total} · ${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}</span>
+      <div class="qhead"><span>${st.index + 1}/${total} · ${label}</span>
         <span class="timer" data-timer></span></div>
       <div class="timerbar"><div data-timerbar></div></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps, tu peux encore répondre</div>
-      <p class="question">${esc(q.q)}</p>
+      <p class="question ${q.type === "dico" ? "dico-word" : ""}">${esc(q.q)}</p>
       ${input}
       <p id="answer-status" class="status"></p>
       <p class="timeup-msg">⏱️ Temps écoulé ! Regarde la TV…</p>
@@ -321,6 +374,34 @@ export async function playerView(code) {
     updateTimeUp();
   }
 
+  function renderVote() {
+    const st = S();
+    const q = game.questions[st.index];
+    const vote = game.vote;
+    if (!vote || vote.index !== st.index) {
+      root().innerHTML = `<section class="screen center">${header()}<p>Préparation du vote…</p></section>`;
+      return;
+    }
+    const mine = normalizeText(myAnswers[st.index]);
+    root().innerHTML = `<section class="screen player-q">
+      ${header()}
+      <div class="qhead"><span>${st.index + 1}/${game.questions.length} · 🗳️ Quelle est la vraie définition ?</span>
+        <span class="timer" data-timer></span></div>
+      <div class="timerbar"><div data-timerbar></div></div>
+      <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps pour voter</div>
+      <p class="question dico-word">${esc(q.q)}</p>
+      <div class="defs-vote">${vote.options.map((o, k) => {
+        const own = mine && normalizeText(o.text) === mine;
+        return `<button class="def-opt" data-action="vote" data-opt="${k}" ${own ? "disabled" : ""}>
+          <b>${k + 1}</b><span>${esc(o.text)}${own ? ` <small>(la tienne)</small>` : ""}</span></button>`;
+      }).join("")}</div>
+      <p id="answer-status" class="status"></p>
+      <p class="timeup-msg">⏱️ Temps écoulé ! Regarde la TV…</p>
+    </section>`;
+    applyVoteUI();
+    updateTimeUp();
+  }
+
   function renderReveal() {
     const st = S();
     const rv = game.reveal;
@@ -330,6 +411,25 @@ export async function playerView(code) {
       return;
     }
     const r = rv.results?.[pid];
+    if (q.type === "dico") {
+      const lines = [];
+      if (r?.knew) lines.push("Tu connaissais ce mot ! 🤓");
+      if (r?.found) lines.push("Tu as trouvé la vraie définition 🎯");
+      else if (r && r.vote !== null && r.vote !== undefined) lines.push("Raté, tu t'es fait piéger 😅");
+      if (r?.fooled) lines.push(`Ta définition a piégé <b>${r.fooled}</b> joueur${r.fooled > 1 ? "s" : ""} 🎭`);
+      if (!lines.length) lines.push("Pas de vote cette fois-ci");
+      const good = r && r.points >= 100;
+      root().innerHTML = `<section class="screen">
+        ${header()}
+        <div class="card center result ${good ? "good" : r?.points ? "meh" : "bad"}">
+          <div class="big-emoji">${good ? "🎉" : r?.points ? "🙂" : "😬"}</div>
+          <h1>${r ? `+${r.points} pts` : "0 pt"}</h1>
+          ${lines.map((l) => `<p>${l}</p>`).join("")}
+          <p class="solution"><b>${esc(rv.word)}</b> : ${esc(rv.answerText)}</p>
+        </div>
+      </section>`;
+      return;
+    }
     let detail = "";
     if (!r) detail = `<p>Tu n'as pas répondu à temps 😅</p>`;
     else if (q.type === "map") detail = r.inside ? `<p>En plein dans le bon pays ! 🎯</p>` : `<p>Ton repère était à <b>${r.km} km</b>.</p>`;

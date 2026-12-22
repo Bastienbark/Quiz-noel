@@ -1,10 +1,10 @@
 import { ensureAuth, gref, get, update, onValue, subscribeGame, now } from "./firebase.js";
 import {
   root, esc, bindActions, toast, joinUrl, tvUrl, qrSvg, copyText, shareLink,
-  startTicker, timeLeft, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline,
+  startTicker, timeLeft, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
-import { scoreAnswers } from "./scoring.js";
+import { scoreAnswers, buildDicoOptions, scoreDico } from "./scoring.js";
 import { loadWorld, makeGeo } from "./map.js";
 import { rememberGame } from "./home.js";
 
@@ -25,9 +25,11 @@ export async function masterView(code) {
   rememberGame(code, "mj");
 
   const solutions = (await get(gref(code, "solutions"))).val() || [];
+  const isDico = meta.game === "dico";
+  const unit = isDico ? "mot" : "question";
   let game = { meta };
   let answers = {};        // réponses de la question en cours
-  let watchedIndex = null;
+  let watchedKey = null;   // "answers/3" ou "votes/3"
   let unwatchAnswers = null;
   let busy = false;        // évite les doubles révélations
   let autoRevealTimer = null;
@@ -36,7 +38,7 @@ export async function masterView(code) {
   const S = () => game.state || {};
   const save = (patch) => update(gref(code), patch);
 
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
     game = g;
     watchAnswers();
     syncAnswered();
@@ -44,22 +46,33 @@ export async function masterView(code) {
   });
   startTicker(S);
 
-  // Révélation automatique quand le temps est écoulé (le téléphone du MJ fait foi)
+  // Fin du chrono : étape suivante (le téléphone du MJ fait foi)
   setInterval(() => {
     const st = S();
-    if (st.phase === "question" && !st.paused && now() >= st.endsAt) reveal();
+    if (!TIMED_PHASES.includes(st.phase) || st.paused || now() < st.endsAt) return;
+    afterTimer();
   }, 300);
 
-  function watchAnswers() {
+  // Question terminée → révélation ; pour le dictionnaire : écriture → vote → révélation
+  function afterTimer() {
     const st = S();
-    const idx = st.phase === "question" || st.phase === "reveal" ? st.index : null;
-    if (idx === watchedIndex) return;
+    if (st.phase === "question" && isDico) startVote();
+    else reveal();
+  }
+
+  const currentKey = (st) =>
+    st.phase === "vote" ? `votes/${st.index}`
+      : st.phase === "question" || st.phase === "reveal" ? `answers/${st.index}` : null;
+
+  function watchAnswers() {
+    const key = currentKey(S());
+    if (key === watchedKey) return;
     unwatchAnswers?.();
     unwatchAnswers = null;
     answers = {};
-    watchedIndex = idx;
-    if (idx === null) return;
-    unwatchAnswers = onValue(gref(code, `answers/${idx}`), (s) => {
+    watchedKey = key;
+    if (key === null) return;
+    unwatchAnswers = onValue(gref(code, key), (s) => {
       answers = s.val() || {};
       syncAnswered();
       render();
@@ -69,7 +82,7 @@ export async function masterView(code) {
   // Publie la liste de ceux qui ont répondu (sans les réponses) pour la TV et les joueurs
   function syncAnswered() {
     const st = S();
-    if (st.phase !== "question" || st.index !== watchedIndex) return;
+    if (!TIMED_PHASES.includes(st.phase) || currentKey(st) !== watchedKey) return;
     const players = game.players || {};
     const answered = Object.fromEntries(Object.keys(answers).filter((p) => players[p]).map((p) => [p, true]));
     const prev = st.answered || {};
@@ -80,32 +93,86 @@ export async function masterView(code) {
     clearTimeout(autoRevealTimer);
     const online = Object.entries(players).filter(([, p]) => isOnline(p)).map(([id]) => id);
     if (game.meta?.autoReveal && !st.paused && online.length && online.every((id) => answered[id])) {
+      const key = watchedKey;
       autoRevealTimer = setTimeout(() => {
         const s2 = S();
-        if (s2.phase === "question" && !s2.paused && s2.index === watchedIndex) reveal();
+        if (TIMED_PHASES.includes(s2.phase) && !s2.paused && currentKey(s2) === key) afterTimer();
       }, 1200);
     }
   }
 
   async function startQuestion(i) {
     const q = game.questions[i];
-    const secs = q.type === "map" || q.type === "estimate" ? game.meta.durLong : game.meta.durShort;
+    const secs = ["map", "estimate", "dico"].includes(q.type) ? game.meta.durLong : game.meta.durShort;
     await save({
       state: {
         phase: "question", index: i, qkey: String(i), duration: secs * 1000, endsAt: now() + secs * 1000,
         paused: false, breakScreen: false,
       },
       reveal: null,
+      vote: null,
     });
   }
 
-  async function reveal() {
+  // Dictionnaire : on mélange la vraie définition avec celles des joueurs, puis on vote
+  async function startVote() {
     const st = S();
     if (busy || st.phase !== "question") return;
     busy = true;
     try {
       const i = st.index;
+      const fresh = (await get(gref(code, `answers/${i}`))).val() || {};
+      const players = game.players || {};
+      const valid = Object.fromEntries(Object.entries(fresh).filter(([pid]) => players[pid]));
+      const { options, knew } = buildDicoOptions(solutions[i].answer, valid);
+      solutions[i] = { ...solutions[i], options, knew };
+      await save({ [`solutions/${i}/options`]: options, [`solutions/${i}/knew`]: knew.length ? knew : null });
+      if (options.length < 2) { busy = false; await reveal(); return; } // personne n'a écrit de définition
+      const secs = game.meta.durShort;
+      await save({
+        "state/phase": "vote", "state/duration": secs * 1000, "state/endsAt": now() + secs * 1000,
+        "state/paused": false, "state/remaining": null, "state/answered": null,
+        vote: { index: i, options: options.map((o) => ({ text: o.text })) },
+      });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function revealDico(i) {
+    const sol = (await get(gref(code, `solutions/${i}`))).val() || solutions[i];
+    const options = (sol.options || []).map((o) => ({ ...o, owners: o.owners || [] }));
+    const knew = sol.knew || [];
+    const votes = (await get(gref(code, `votes/${i}`))).val() || {};
+    const players = game.players || {};
+    const valid = Object.fromEntries(Object.entries(votes).filter(([pid]) => players[pid]));
+    const results = scoreDico(options, valid, knew);
+    const voters = options.map(() => []);
+    for (const [pid, r] of Object.entries(results)) if (r.vote !== null && r.vote !== undefined) voters[r.vote].push(pid);
+    return {
+      index: i, word: game.questions[i].q, answer: sol.answer, answerText: sol.answer, info: "",
+      options: options.map((o, k) => ({ text: o.text, real: !!o.real, owners: o.owners, voters: voters[k] })),
+      knew, results,
+    };
+  }
+
+  async function reveal() {
+    const st = S();
+    if (busy || !TIMED_PHASES.includes(st.phase)) return;
+    busy = true;
+    try {
+      const i = st.index;
       const q = game.questions[i];
+      if (q.type === "dico") {
+        const rv = await revealDico(i);
+        const patch = {
+          "state/phase": "reveal", "state/paused": false, "state/breakScreen": false, "state/remaining": null,
+          reveal: rv,
+        };
+        for (const [pid, r] of Object.entries(rv.results)) patch[`scores/${pid}`] = (game.scores?.[pid] || 0) + r.points;
+        await save(patch);
+        return;
+      }
       const sol = solutions[i];
       const fresh = (await get(gref(code, `answers/${i}`))).val() || {};
       const players = game.players || {};
@@ -133,13 +200,13 @@ export async function masterView(code) {
     },
     pause: () => {
       const st = S();
-      if (st.phase === "question") save({ "state/paused": true, "state/remaining": timeLeft(st) });
+      if (TIMED_PHASES.includes(st.phase)) save({ "state/paused": true, "state/remaining": timeLeft(st) });
       else save({ "state/paused": true });
     },
     resume: () => {
       const st = S();
       const patch = { "state/paused": false, "state/breakScreen": false };
-      if (st.phase === "question") {
+      if (TIMED_PHASES.includes(st.phase)) {
         patch["state/endsAt"] = now() + (st.remaining ?? 0);
         patch["state/remaining"] = null;
       }
@@ -149,7 +216,7 @@ export async function masterView(code) {
       const st = S();
       if (st.breakScreen) return actions.resume();
       const patch = { "state/breakScreen": true, "state/paused": true };
-      if (st.phase === "question" && !st.paused) patch["state/remaining"] = timeLeft(st);
+      if (TIMED_PHASES.includes(st.phase) && !st.paused) patch["state/remaining"] = timeLeft(st);
       save(patch);
     },
     addTime: () => {
@@ -160,12 +227,13 @@ export async function masterView(code) {
       save(patch);
     },
     reveal: () => reveal(),
+    toVote: () => startVote(),
     skip: () => {
       const st = S();
-      if (st.phase !== "question") return;
+      if (!TIMED_PHASES.includes(st.phase)) return;
       const last = st.index + 1 >= (game.questions?.length || 0);
-      if (!confirm(last ? "Passer cette dernière question et afficher le podium ? Aucun point ne sera attribué."
-        : "Passer directement à la question suivante ? Aucun point ne sera attribué pour celle-ci.")) return;
+      if (!confirm(last ? `Passer ce dernier ${unit} et afficher le podium ? Aucun point ne sera attribué.`
+        : `Passer directement au ${unit} suivant ? Aucun point ne sera attribué pour celui-ci.`)) return;
       clearTimeout(autoRevealTimer);
       actions.next();
     },
@@ -182,7 +250,7 @@ export async function masterView(code) {
         save({ [`players/${el.dataset.id}`]: null, [`scores/${el.dataset.id}`]: null });
       }
     },
-    share: () => shareLink(joinUrl(code), "Rejoins le Quiz de Noël"),
+    share: () => shareLink(joinUrl(code), isDico ? "Rejoins le jeu du dictionnaire" : "Rejoins le Quiz de Noël"),
     copyTv: () => copyText(tvUrl(code), "Lien de l'écran TV copié !"),
   };
   bindActions(root(), actions);
@@ -209,6 +277,15 @@ export async function masterView(code) {
   function answerCell(id, q, done, ans) {
     const st = S();
     const r = st.phase === "reveal" && game.reveal?.index === st.index ? game.reveal.results?.[id] : null;
+    if (st.phase === "reveal" && q.type === "dico") {
+      if (!r) return "—";
+      const bits = [];
+      if (r.knew) bits.push("connaissait le mot");
+      if (r.found) bits.push("✅ trouvé");
+      if (r.fooled) bits.push(`🎭 ${r.fooled} piégé${r.fooled > 1 ? "s" : ""}`);
+      return `${bits.join(" · ") || "❌"} <b>+${r.points}</b>`;
+    }
+    if (st.phase === "vote") return done ? "🗳️ a voté" : "⏳";
     if (st.phase === "reveal") {
       if (!r) return "— pas de réponse";
       const what = q.type === "map" ? (r.inside ? "dans le pays" : `${r.km} km`) : playerAnswerText(q, r.v);
@@ -220,29 +297,31 @@ export async function masterView(code) {
   function controls() {
     const st = S();
     const b = [];
-    if (st.phase === "question") {
+    if (TIMED_PHASES.includes(st.phase)) {
       b.push(st.paused && !st.breakScreen
         ? `<button class="btn primary" data-action="resume">▶️ Reprendre</button>`
         : !st.paused ? `<button class="btn primary" data-action="pause">⏸️ Pause</button>` : "");
       b.push(`<button class="btn" data-action="addTime">+15 s</button>`);
-      b.push(`<button class="btn" data-action="reveal">👀 Révéler</button>`);
-      b.push(`<button class="btn" data-action="skip">⏭️ Passer la question</button>`);
+      b.push(st.phase === "question" && isDico
+        ? `<button class="btn" data-action="toVote">🗳️ Passer au vote</button>`
+        : `<button class="btn" data-action="reveal">👀 Révéler</button>`);
+      b.push(`<button class="btn" data-action="skip">⏭️ Passer ${isDico ? "le mot" : "la question"}</button>`);
     }
     if (st.phase === "reveal") {
       const last = st.index + 1 >= (game.questions?.length || 0);
       b.push(last
         ? `<button class="btn primary" data-action="next">🏆 Podium final</button>`
-        : `<button class="btn primary" data-action="next">➡️ Question suivante</button>`);
+        : `<button class="btn primary" data-action="next">➡️ ${isDico ? "Mot suivant" : "Question suivante"}</button>`);
       b.push(`<button class="btn" data-action="scores">📊 Classement</button>`);
     }
     if (st.phase === "scores") {
       const last = st.index + 1 >= (game.questions?.length || 0);
-      b.push(`<button class="btn primary" data-action="next">${last ? "🏆 Podium final" : "➡️ Question suivante"}</button>`);
+      b.push(`<button class="btn primary" data-action="next">${last ? "🏆 Podium final" : isDico ? "➡️ Mot suivant" : "➡️ Question suivante"}</button>`);
     }
-    if (["question", "reveal", "scores"].includes(st.phase)) {
+    if (["question", "vote", "reveal", "scores"].includes(st.phase)) {
       b.push(`<button class="btn ${st.breakScreen ? "primary" : ""}" data-action="breakScreen">
         ${st.breakScreen ? "▶️ Fin de la pause repas" : "🍽️ Pause repas"}</button>`);
-      if (st.paused && st.phase !== "question" && !st.breakScreen) b.push(`<button class="btn primary" data-action="resume">▶️ Reprendre</button>`);
+      if (st.paused && !TIMED_PHASES.includes(st.phase) && !st.breakScreen) b.push(`<button class="btn primary" data-action="resume">▶️ Reprendre</button>`);
     }
     return `<div class="controls">${b.join("")}</div>`;
   }
@@ -272,7 +351,7 @@ export async function masterView(code) {
           <h2>Joueurs (${Object.keys(game.players || {}).length})</h2>
           ${playersList({ removable: true })}
         </div>
-        <button class="btn primary big" data-action="start">🚀 Lancer la partie (${total} questions)</button>
+        <button class="btn primary big" data-action="start">🚀 Lancer ${isDico ? "le jeu du dictionnaire" : "le quiz"} (${total} ${unit}s)</button>
       </section>`;
       return;
     }
@@ -290,13 +369,44 @@ export async function masterView(code) {
     const sol = solutions[st.index];
     const nbAnswered = Object.keys(st.answered || {}).length;
     const nbPlayers = Object.keys(game.players || {}).length;
+    const timed = TIMED_PHASES.includes(st.phase);
+    const step = !isDico ? "" : st.phase === "question" ? " · ✍️ Écriture" : st.phase === "vote" ? " · 🗳️ Vote" : " · Résultats";
+
+    if (isDico) {
+      const rv = game.reveal?.index === st.index ? game.reveal : null;
+      const pname = (id) => esc(game.players?.[id]?.name || "?");
+      root().innerHTML = `<section class="screen master">
+        <div class="qhead"><span>Mot ${st.index + 1}/${total}${step}</span>
+          ${timed ? `<span class="timer" data-timer></span>` : ""}</div>
+        ${timed ? `<div class="timerbar"><div data-timerbar></div></div>` : ""}
+        ${st.breakScreen ? `<div class="banner">🍽️ Pause repas affichée sur tous les écrans</div>`
+          : st.paused ? `<div class="banner">⏸️ En pause — les joueurs peuvent encore écrire ou voter</div>` : ""}
+        <div class="card">
+          <p class="question dico-word">${esc(q.q)}</p>
+          <p class="solution">✅ ${esc(sol.answer)}</p>
+        </div>
+        ${controls()}
+        ${rv && st.phase !== "scores" ? `<div class="card"><h2>Définitions</h2><ol class="defs">${(rv.options || [])
+          .map((o) => ({ ...o, owners: o.owners || [], voters: o.voters || [] })).map((o) => `
+          <li class="${o.real ? "real" : ""}"><span>« ${esc(o.text)} »</span>
+            <small>${o.real ? "✅ la vraie" : "✍️ " + o.owners.map(pname).join(", ")}
+            · ${o.voters.length ? "🗳️ " + o.voters.map(pname).join(", ") : "aucun vote"}</small></li>`).join("")}</ol></div>` : ""}
+        <div class="card">
+          <h2>${st.phase === "question" ? `Définitions reçues : ${nbAnswered}/${nbPlayers}`
+            : st.phase === "vote" ? `Votes : ${nbAnswered}/${nbPlayers}` : "Joueurs"}</h2>
+          ${playersList({ withAnswers: st.phase !== "scores" })}
+        </div>
+        ${tools}
+      </section>`;
+      return;
+    }
 
     root().innerHTML = `<section class="screen master">
       <div class="qhead">
         <span>Question ${st.index + 1}/${total} · ${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}</span>
-        ${st.phase === "question" ? `<span class="timer" data-timer></span>` : ""}
+        ${timed ? `<span class="timer" data-timer></span>` : ""}
       </div>
-      ${st.phase === "question" ? `<div class="timerbar"><div data-timerbar></div></div>` : ""}
+      ${timed ? `<div class="timerbar"><div data-timerbar></div></div>` : ""}
       ${st.breakScreen ? `<div class="banner">🍽️ Pause repas affichée sur tous les écrans</div>`
         : st.paused ? `<div class="banner">⏸️ En pause — les joueurs peuvent encore réfléchir et répondre</div>` : ""}
       <div class="card">

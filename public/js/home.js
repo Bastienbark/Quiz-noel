@@ -1,6 +1,8 @@
 import { ensureAuth, gref, get, set, update, now } from "./firebase.js";
 import { root, esc, bindActions, toast } from "./ui.js";
 import { BANK, THEMES } from "./questions.js";
+import { WORDS } from "./dico.js";
+import { DICO_FOUND, DICO_FOOLED } from "./scoring.js";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans I ni O (évite les confusions)
 const RECENT_KEY = "noelquiz:recent";
@@ -61,26 +63,53 @@ function setupView() {
     <section class="screen">
       <h1 class="title small">🎩 Nouvelle partie</h1>
       <form class="card" id="setup-form">
-        <h2>Thèmes</h2>
-        ${Object.entries(THEMES).map(([id, label]) => `
-          <label class="check"><input type="checkbox" name="theme" value="${id}" checked>
-            ${esc(label)} <span class="muted">(${counts[id]})</span></label>`).join("")}
+        <h2>Quel jeu ?</h2>
+        <div class="game-pick">
+          <label><input type="radio" name="game" value="quiz" checked><span>🎄 <b>Quiz de Noël</b><br><small>QCM, vrai/faux, carte, estimation</small></span></label>
+          <label><input type="radio" name="game" value="dico"><span>📖 <b>Jeu du dictionnaire</b><br><small>Inventer de fausses définitions</small></span></label>
+        </div>
 
-        <h2>Réglages</h2>
-        <label class="field">Nombre de questions
-          <select name="count">
-            ${[10, 15, 20, 25, 30, 40].map((n) => `<option ${n === 20 ? "selected" : ""}>${n}</option>`).join("")}
-          </select></label>
-        <label class="field">Temps pour un QCM / vrai-faux
-          <select name="durShort">
-            ${[15, 20, 30, 45, 60].map((n) => `<option value="${n}" ${n === 30 ? "selected" : ""}>${n} s</option>`).join("")}
-          </select></label>
-        <label class="field">Temps pour une carte / estimation
-          <select name="durLong">
-            ${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === 45 ? "selected" : ""}>${n} s</option>`).join("")}
-          </select></label>
+        <div data-for="quiz">
+          <h2>Thèmes</h2>
+          ${Object.entries(THEMES).map(([id, label]) => `
+            <label class="check"><input type="checkbox" name="theme" value="${id}" checked>
+              ${esc(label)} <span class="muted">(${counts[id]})</span></label>`).join("")}
+
+          <h2>Réglages</h2>
+          <label class="field">Nombre de questions
+            <select name="count">
+              ${[10, 15, 20, 25, 30, 40].map((n) => `<option ${n === 20 ? "selected" : ""}>${n}</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour un QCM / vrai-faux
+            <select name="durShort">
+              ${[15, 20, 30, 45, 60].map((n) => `<option value="${n}" ${n === 30 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour une carte / estimation
+            <select name="durLong">
+              ${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === 45 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+        </div>
+
+        <div data-for="dico" hidden>
+          <p class="muted">Un mot rare s'affiche. Chacun invente une définition crédible, puis tout le monde vote pour celle qu'il croit vraie.
+            +${DICO_FOUND} pts si tu trouves la vraie, +${DICO_FOOLED} pts par joueur piégé par la tienne.</p>
+          <h2>Réglages</h2>
+          <label class="field">Nombre de mots
+            <select name="dcount">
+              ${[5, 8, 10, 15, 20].map((n) => `<option ${n === 8 ? "selected" : ""}>${n}</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour écrire sa définition
+            <select name="dwrite">
+              ${[45, 60, 90, 120, 180].map((n) => `<option value="${n}" ${n === 90 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+          <label class="field">Temps pour voter
+            <select name="dvote">
+              ${[20, 30, 45, 60].map((n) => `<option value="${n}" ${n === 45 ? "selected" : ""}>${n} s</option>`).join("")}
+            </select></label>
+        </div>
+
         <label class="check"><input type="checkbox" name="autoReveal" checked>
-          Révéler la réponse dès que tout le monde a répondu</label>
+          Passer à l'étape suivante dès que tout le monde a répondu</label>
 
         <button class="btn primary big" type="submit">Créer la partie</button>
         <button class="btn ghost" type="button" data-action="back">Retour</button>
@@ -88,14 +117,27 @@ function setupView() {
     </section>`;
 
   bindActions(root(), { back: homeView });
-  document.getElementById("setup-form").onsubmit = async (e) => {
+  const form = document.getElementById("setup-form");
+  form.onchange = () => {
+    const game = new FormData(form).get("game");
+    form.querySelectorAll("[data-for]").forEach((el) => (el.hidden = el.dataset.for !== game));
+  };
+  form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const game = f.get("game");
     const themes = f.getAll("theme");
-    if (!themes.length) return toast("Choisis au moins un thème");
+    if (game === "quiz" && !themes.length) return toast("Choisis au moins un thème");
     e.target.querySelector("[type=submit]").disabled = true;
     try {
-      const code = await createGame({
+      const code = await createGame(game === "dico" ? {
+        game,
+        count: Number(f.get("dcount")),
+        durShort: Number(f.get("dvote")),
+        durLong: Number(f.get("dwrite")),
+        autoReveal: f.get("autoReveal") === "on",
+      } : {
+        game,
         themes,
         count: Number(f.get("count")),
         durShort: Number(f.get("durShort")),
@@ -136,8 +178,14 @@ async function createGame(opts) {
     if (!exists) break;
   }
 
-  const picked = shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
   const questions = [], solutions = [];
+  const picked = opts.game === "dico" ? [] : shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
+  if (opts.game === "dico") {
+    for (const [i, x] of shuffle(WORDS).slice(0, opts.count).entries()) {
+      questions.push({ id: `d${i}`, type: "dico", q: x.w });
+      solutions.push({ answer: x.d, info: "" });
+    }
+  }
   for (const q of picked) {
     const pub = { id: q.id, theme: q.theme, type: q.type, q: q.q };
     const sol = { answer: q.answer, info: q.info || "" };
@@ -154,6 +202,7 @@ async function createGame(opts) {
   // 1) la fiche de la partie (désigne le maître du jeu), 2) le reste
   await set(gref(code, "meta"), {
     master: user.uid,
+    game: opts.game || "quiz",
     createdAt: now(),
     durShort: opts.durShort,
     durLong: opts.durLong,

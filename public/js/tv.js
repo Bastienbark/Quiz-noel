@@ -1,7 +1,7 @@
 import { ensureAuth, gref, get, subscribeGame } from "./firebase.js";
 import {
   root, esc, bindActions, startTicker, joinUrl, qrSvg, TYPE_LABEL, LETTERS,
-  playerAnswerText, sortedPlayers, PIN_COLORS,
+  playerAnswerText, sortedPlayers, PIN_COLORS, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
@@ -18,7 +18,7 @@ export async function tvView(code) {
   let lastKey = null;
   const S = () => game.state || {};
 
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote"], (g) => {
     game = g;
     render();
     updateLive();
@@ -41,6 +41,7 @@ export async function tvView(code) {
     let key;
     if (st.breakScreen) key = "break";
     else if (st.phase === "question") key = `q|${st.index}`;
+    else if (st.phase === "vote") key = `v|${st.index}|${game.vote?.index}`;
     else if (st.phase === "reveal") key = `r|${st.index}|${game.reveal?.index}`;
     else key = `${st.phase}|${JSON.stringify(game.scores || {})}|${JSON.stringify(sortedPlayers(game).map((p) => [p.name, p.online]))}`;
     if (key === lastKey) return;
@@ -54,6 +55,7 @@ export async function tvView(code) {
     }
     switch (st.phase) {
       case "question": return renderQuestion(fsBtn);
+      case "vote": return renderVote(fsBtn);
       case "reveal": return renderReveal(fsBtn);
       case "scores": return renderScores(fsBtn, false);
       case "end": return renderScores(fsBtn, true);
@@ -67,11 +69,12 @@ export async function tvView(code) {
     const banner = document.getElementById("pause-banner");
     if (banner) banner.hidden = !st.paused;
     const box = document.getElementById("answered");
-    if (box && st.phase === "question") {
+    if (box && TIMED_PHASES.includes(st.phase)) {
       const list = sortedPlayers(game);
       const done = st.answered || {};
       const n = list.filter((p) => done[p.id]).length;
-      box.innerHTML = `<div class="answered-count">${n} / ${list.length} réponses</div>
+      const what = st.phase === "vote" ? "votes" : game.questions?.[st.index]?.type === "dico" ? "définitions" : "réponses";
+      box.innerHTML = `<div class="answered-count">${n} / ${list.length} ${what}</div>
         <div class="chips">${list.map((p) => `<span class="chip ${done[p.id] ? "done" : ""} ${p.online ? "" : "offline"}">
           ${done[p.id] ? "✅" : "⏳"} ${esc(p.name)}</span>`).join("")}</div>`;
     }
@@ -113,9 +116,56 @@ export async function tvView(code) {
     return "";
   }
 
+  function renderVote(fsBtn) {
+    const st = S();
+    const q = game.questions[st.index];
+    const vote = game.vote?.index === st.index ? game.vote : null;
+    root().innerHTML = `<section class="screen tv-q">${fsBtn}
+      <div class="qhead"><span>Mot ${st.index + 1} / ${game.questions.length} · 🗳️ Votez pour la vraie définition</span>
+        <span class="timer huge-timer" data-timer></span></div>
+      <div class="timerbar"><div data-timerbar></div></div>
+      <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prenez le temps de réfléchir</div>
+      <p class="question tv dico-word">${esc(q.q)}</p>
+      <ol class="tv-defs">${(vote?.options || []).map((o) => `<li>${esc(o.text)}</li>`).join("")}</ol>
+      <div id="answered"></div>
+    </section>`;
+  }
+
+  function renderDicoReveal(fsBtn, q, rv) {
+    const st = S();
+    const name = (id) => esc(game.players?.[id]?.name || "?");
+    // Firebase ne stocke pas les listes vides : on les reconstitue
+    const opts = (rv.options || []).map((o) => ({ ...o, owners: o.owners || [], voters: o.voters || [] })).sort((a, b) => (b.real - a.real) || (b.voters.length - a.voters.length));
+    root().innerHTML = `<section class="screen tv-q reveal">${fsBtn}
+      <div class="qhead"><span>Mot ${st.index + 1} / ${game.questions.length} · Résultats</span></div>
+      <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause</div>
+      <p class="question tv dico-word">${esc(q.q)}</p>
+      <div class="tv-results">${opts.map((o) => `
+        <div class="tv-res ${o.real ? "real" : ""}">
+          <div class="tv-res-text">${o.real ? "✅ " : ""}${esc(o.text)}</div>
+          <div class="tv-res-meta">${o.real ? "La vraie définition" : "Inventée par " + o.owners.map(name).join(", ")}
+            · ${o.voters.length ? "🗳️ " + o.voters.map(name).join(", ") : "aucun vote"}</div>
+        </div>`).join("")}</div>
+      ${rv.knew?.length ? `<p class="big-text center">🤓 ${rv.knew.map(name).join(", ")} connaissai${rv.knew.length > 1 ? "ent" : "t"} ce mot !</p>` : ""}
+    </section>`;
+  }
+
   function renderQuestion(fsBtn) {
     const st = S();
     const q = game.questions[st.index];
+    if (q.type === "dico") {
+      root().innerHTML = `<section class="screen tv-q">${fsBtn}
+        <div class="qhead"><span>Mot ${st.index + 1} / ${game.questions.length} · ✍️ Écriture</span>
+          <span class="timer huge-timer" data-timer></span></div>
+        <div class="timerbar"><div data-timerbar></div></div>
+        <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prenez le temps de réfléchir</div>
+        <p class="big-text center">Que veut dire ce mot ?</p>
+        <p class="dico-huge">${esc(q.q)}</p>
+        <p class="big-text center">✍️ Inventez une définition crédible sur votre téléphone…</p>
+        <div id="answered"></div>
+      </section>`;
+      return;
+    }
     root().innerHTML = `<section class="screen tv-q">${fsBtn}
       <div class="qhead"><span>Question ${st.index + 1} / ${game.questions.length} · ${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}</span>
         <span class="timer huge-timer" data-timer></span></div>
@@ -133,6 +183,7 @@ export async function tvView(code) {
     const q = game.questions[st.index];
     const rv = game.reveal;
     if (!rv || rv.index !== st.index) { root().innerHTML = `<section class="screen center"><h1>…</h1></section>`; return; }
+    if (q.type === "dico") return renderDicoReveal(fsBtn, q, rv);
     const results = Object.entries(rv.results || {})
       .map(([id, r]) => ({ id, ...r, name: game.players?.[id]?.name || "?" }))
       .sort((a, b) => b.points - a.points);
