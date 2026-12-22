@@ -1,7 +1,7 @@
 import { ensureAuth, gref, get, set, update, onValue, subscribeGame, now } from "./firebase.js";
 import {
   root, esc, bindActions, toast, joinUrl, tvUrl, qrSvg, copyText, shareLink,
-  startTicker, timeLeft, deletedScreen, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
+  startTicker, timeLeft, deletedScreen, APP_VERSION, TYPE_LABEL, answerText, playerAnswerText, sortedPlayers, isOnline, TIMED_PHASES,
 } from "./ui.js";
 import { THEMES } from "./questions.js";
 import { scoreAnswers, buildDicoOptions, scoreDico } from "./scoring.js";
@@ -255,11 +255,12 @@ export async function masterView(code) {
         } catch {
           // Repli si cette règle n'est pas publiée : on efface tout ce que le maître du jeu a le droit d'effacer.
           // La partie disparaît (plus de « meta ») ; seules les réponses des joueurs restent orphelines.
-          const patch = {};
-          for (const n of ["questions", "solutions", "state", "reveal", "scores", "vote"]) patch[n] = null;
-          for (const pid of Object.keys(game.players || {})) patch[`players/${pid}`] = null;
-          await update(gref(code), patch);
-          await set(gref(code, "meta"), null);
+          // Chaque morceau est effacé séparément : un refus (règle absente) n'empêche pas les autres.
+          const paths = ["vote", "reveal", "scores", "solutions", "questions", "state",
+            ...Object.keys(game.players || {}).map((pid) => `players/${pid}`)];
+          const res = await Promise.allSettled(paths.map((p) => set(gref(code, p), null)));
+          res.forEach((r, k) => r.status === "rejected" && console.warn("non effacé :", paths[k], r.reason));
+          await set(gref(code, "meta"), null); // indispensable : sans « meta », la partie n'existe plus
         }
         forgetGame(code);
         location.href = "./";
@@ -360,7 +361,8 @@ export async function masterView(code) {
       <button class="btn ghost" data-action="share">🔗 Lien joueurs</button>
       ${st.phase !== "lobby" && st.phase !== "end" ? `<button class="btn ghost danger" data-action="end">Terminer</button>` : ""}
     </div>`;
-    const delBtn = `<button class="btn ghost danger" data-action="deleteGame">🗑️ Supprimer la partie</button>`;
+    const delBtn = `<button class="btn ghost danger" data-action="deleteGame">🗑️ Supprimer la partie</button>
+      <p class="version">Version ${APP_VERSION}</p>`;
 
     if (st.phase === "lobby" || !st.phase) {
       root().innerHTML = `<section class="screen">

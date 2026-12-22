@@ -236,3 +236,4 @@ textarea { font: inherit; width: 100%; padding: 14px; border-radius: 12px; borde
 .tv-res-text { font-size: 1.4em; font-weight: 700; }
 .tv-res-meta { opacity: .85; }
 .player-q > p.muted { color: #cfe3d8; }
+.version { text-align: center; color: rgba(255,255,255,.45); font-size: .8rem; margin: 4px 0 0; }

@@ -1,5 +1,5 @@
 import { ensureAuth, gref, get, set, update, now } from "./firebase.js";
-import { root, esc, bindActions, toast } from "./ui.js";
+import { root, esc, bindActions, toast, APP_VERSION } from "./ui.js";
 import { BANK, THEMES } from "./questions.js";
 import { WORDS } from "./dico.js";
 import { DICO_FOUND, DICO_FOOLED } from "./scoring.js";
@@ -54,6 +54,7 @@ export function homeView() {
         </div>` : ""}
 
       <button class="btn secondary" data-action="setup">🎩 Créer une partie (maître du jeu)</button>
+      <p class="version">Version ${APP_VERSION}</p>
     </section>`;
 
   document.getElementById("join-form").onsubmit = (e) => {
