@@ -1,0 +1,84 @@
+# 🎄 Quiz de Noël
+
+Un quiz de Noël familial sous forme de PWA. Un **maître du jeu** pilote la partie depuis son téléphone, chaque **joueur** répond sur le sien et un **écran TV** affiche les questions et les scores.
+
+## Mise en route (Firebase)
+
+1. **Projet Firebase** : réutilise un projet existant ou crée-en un.
+2. **Authentication** : dans *Sign-in method*, active le fournisseur **Anonyme**.
+3. **Realtime Database** : crée la base (de préférence en `europe-west1`).
+4. **Configuration Web** : dans *Paramètres du projet › Vos applications*, ajoute une application Web, puis copie sa config dans `public/js/firebase-config.js`. N'oublie pas le champ `databaseURL`.
+5. **Déploiement** :
+   ```bash
+   npm i -g firebase-tools   # si besoin
+   firebase login
+   firebase use --add        # choisis ton projet
+   firebase deploy --only hosting,database
+   ```
+   Cette commande déploie le site **et** les règles de sécurité (`database.rules.json`).
+
+> Si ce projet Firebase héberge déjà une autre appli, déploie plutôt sur un site d'hébergement dédié (`firebase hosting:sites:create quiz-noel`, puis ajoute `"site": "quiz-noel"` dans `firebase.json`). Fusionne aussi les règles de `database.rules.json` avec tes règles existantes, car `deploy --only database` les **remplace**.
+
+## Déploiement sur Vercel
+
+Le fichier `vercel.json` indique déjà à Vercel de publier le dossier `public`, sans étape de build. Sur vercel.com, choisis *Add New › Project*, importe ce dépôt et clique sur *Deploy*. Chaque modification poussée sur GitHub redéploie automatiquement l'appli.
+
+Même avec Vercel, les **règles** de la base se publient dans la console Firebase (*Realtime Database › Règles*) en collant le contenu de `database.rules.json`, et l'authentification **anonyme** doit être activée.
+
+## Test en local
+
+```bash
+cd public && python3 -m http.server 8080
+```
+Ouvre `http://localhost:8080`. Pour tester avec de vrais téléphones, il faut une adresse HTTPS : déploie, ou lance `firebase serve` derrière un tunnel.
+
+## Déroulé d'une partie
+
+1. **Le maître du jeu** ouvre l'appli et touche *Créer une partie*. Il choisit les thèmes, le nombre de questions et le temps de réponse.
+2. Il ouvre le **lien écran TV** sur la télé (navigateur de la TV, Chromecast, PC branché en HDMI…). Ce lien n'affiche jamais la réponse avant la révélation.
+3. **Les joueurs** scannent le QR code affiché sur la TV, ou saisissent le code à 4 lettres sur la page d'accueil, puis entrent leur prénom.
+4. Le maître du jeu lance la partie. Pendant chaque question, il dispose de ces commandes :
+   - **⏸️ Pause** : le chrono s'arrête, mais les joueurs peuvent encore réfléchir et répondre.
+   - **🍽️ Pause repas** : un écran de pause s'affiche sur la TV et sur tous les téléphones.
+   - **+15 s**, **👀 Révéler**, **📊 Classement**, **➡️ Question suivante**.
+   - **⏭️ Passer la question** : passe directement à la suivante, sans révéler la réponse ni attribuer de points (pratique pour une question trop dure ou déjà connue).
+5. La réponse est révélée automatiquement à la fin du chrono, ou dès que tous les joueurs connectés ont répondu (option réglable).
+
+### Reconnexion
+
+Un joueur qui a perdu la page (batterie vide, onglet fermé, téléphone changé) rouvre le lien ou saisit le code. L'écran **« Qui es-tu ? »** liste les joueurs déjà déclarés : il touche son prénom et retrouve la partie en cours, avec son score. Si le prénom est encore marqué comme connecté ailleurs, l'appli demande confirmation, puis l'ancien appareil est déconnecté.
+
+Pour le maître du jeu, l'accueil propose la section **« Mes parties récentes »**. Seul l'appareil qui a créé la partie peut la piloter.
+
+## Points
+
+| Type | Calcul |
+|---|---|
+| QCM / Vrai-faux | 100 pts si c'est juste, + jusqu'à 50 pts de bonus de rapidité |
+| Estimation | Le plus proche : 100 pts, puis 70, 50, 30, 20, et 10 pour les autres. +50 pts pour la valeur exacte |
+| Carte | 100 pts dans le bon pays, sinon des points dégressifs selon la distance (0 pt au-delà de 4 000 km) |
+
+Ces réglages se modifient en haut de `public/js/scoring.js`.
+
+## Ajouter des questions
+
+Tout se trouve dans `public/js/questions.js`. Il y a 65 questions réparties sur 5 thèmes. Pour une question QCM, la bonne réponse peut être à n'importe quelle position : les choix sont mélangés à chaque partie. Pour une question « carte », `country` doit reprendre le nom anglais du pays dans *world-atlas* (par ex. `"United States of America"`).
+
+## Structure
+
+```
+public/
+  index.html, manifest.webmanifest, sw.js, icons/
+  css/style.css
+  js/app.js          routeur : accueil / ?g=CODE (joueur) / &m=mj (maître du jeu) / &m=tv (écran TV)
+  js/home.js         accueil + création de partie
+  js/master.js       pilotage, chrono, calcul des points
+  js/player.js       écran joueur, présence et reconnexion
+  js/tv.js           écran TV
+  js/map.js          carte du monde (d3-geo)
+  js/scoring.js      règles de points
+  js/questions.js    banque de questions
+database.rules.json  règles de sécurité Realtime Database
+```
+
+Les solutions sont stockées à part (`solutions/`), et seul le maître du jeu peut les lire : les joueurs ne peuvent pas tricher en inspectant la page.

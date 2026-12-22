@@ -1,0 +1,49 @@
+{
+  "rules": {
+    "games": {
+      "$code": {
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && (!data.exists() || data.child('master').val() === auth.uid)"
+        },
+        "questions": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "solutions": {
+          ".read": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "state": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "reveal": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "scores": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid"
+        },
+        "players": {
+          ".read": "auth != null",
+          "$pid": {
+            ".write": "auth != null && root.child('games/' + $code + '/meta').exists()",
+            ".validate": "newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 20"
+          }
+        },
+        "answers": {
+          ".read": "auth != null && root.child('games/' + $code + '/meta/master').val() === auth.uid",
+          "$q": {
+            "$pid": {
+              ".read": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid",
+              ".write": "auth != null && root.child('games/' + $code + '/players/' + $pid + '/uid').val() === auth.uid && root.child('games/' + $code + '/state/phase').val() === 'question' && root.child('games/' + $code + '/state/qkey').val() === $q",
+              ".validate": "newData.hasChild('v')"
+            }
+          }
+        }
+      }
+    }
+  }
+}
