@@ -250,13 +250,23 @@ export async function masterView(code) {
       if (!confirm(`Supprimer définitivement la partie ${code} ?\n\nLes joueurs, les réponses et les scores seront effacés. Cette action est irréversible.`)) return;
       deleted = true;
       try {
-        await set(gref(code), null);
+        try {
+          await set(gref(code), null); // suppression complète (règle « .write » au niveau de la partie)
+        } catch {
+          // Repli si cette règle n'est pas publiée : on efface tout ce que le maître du jeu a le droit d'effacer.
+          // La partie disparaît (plus de « meta ») ; seules les réponses des joueurs restent orphelines.
+          const patch = {};
+          for (const n of ["questions", "solutions", "state", "reveal", "scores", "vote"]) patch[n] = null;
+          for (const pid of Object.keys(game.players || {})) patch[`players/${pid}`] = null;
+          await update(gref(code), patch);
+          await set(gref(code, "meta"), null);
+        }
         forgetGame(code);
         location.href = "./";
       } catch (e) {
         console.error(e);
         deleted = false;
-        toast("Suppression impossible : vérifie les règles Firebase", 5000);
+        toast("Suppression impossible : vérifie ta connexion ou les règles Firebase", 5000);
       }
     },
     end: () => { if (confirm("Terminer la partie et afficher le podium ?")) save({ "state/phase": "end", "state/paused": false, "state/breakScreen": false }); },
