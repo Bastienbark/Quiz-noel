@@ -6,6 +6,7 @@ import {
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
 import { ROLES } from "./undercover.js";
+import { flagUrl, ZONE_VIEW } from "./geo.js";
 
 export async function tvView(code) {
   document.body.classList.add("tv");
@@ -236,15 +237,16 @@ export async function tvView(code) {
       return;
     }
     root().innerHTML = `<section class="screen tv-q">${fsBtn}
-      <div class="qhead"><span>Question ${st.index + 1} / ${game.questions.length} · ${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}</span>
+      <div class="qhead"><span>Question ${st.index + 1} / ${game.questions.length} · ${esc(THEMES[q.theme] || (q.theme === "geo" ? "🌍 Géo-défi" : ""))} · ${TYPE_LABEL[q.type]}</span>
         <span class="timer huge-timer" data-timer></span></div>
       <div class="timerbar"><div data-timerbar></div></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prenez le temps de réfléchir</div>
+      ${q.flag ? `<img class="flag tv" src="${flagUrl(q.flag)}" alt="">` : ""}
       <p class="question tv">${esc(q.q)}</p>
       ${questionBody(q, null)}
       <div id="answered"></div>
     </section>`;
-    if (q.type === "map") createMap(document.getElementById("tvmap")).catch(() => {});
+    if (q.type === "map") createMap(document.getElementById("tvmap"), { view: ZONE_VIEW[game.meta?.zone] || null }).catch(() => {});
   }
 
   function renderReveal(fsBtn) {
@@ -269,6 +271,7 @@ export async function tvView(code) {
     root().innerHTML = `<section class="screen tv-q reveal">${fsBtn}
       <div class="qhead"><span>Question ${st.index + 1} / ${game.questions.length} · Réponse</span></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause</div>
+      ${q.flag ? `<img class="flag tv small" src="${flagUrl(q.flag)}" alt="">` : ""}
       <p class="question tv">${esc(q.q)}</p>
       ${q.type === "map" ? `<p class="solution big-text">✅ ${esc(rv.answerText)}</p>` : ""}
       ${questionBody(q, rv)}

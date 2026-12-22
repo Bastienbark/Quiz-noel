@@ -2,6 +2,7 @@
 export const BASE = 100;        // bonne réponse
 export const SPEED_BONUS = 50;  // bonus max si on répond tout de suite (QCM / vrai-faux)
 export const MAP_MAX_KM = 4000; // au-delà, 0 point sur la carte
+export const GEO_SCALE_KM = 600; // Géo-défi : 100 pts au but, ~85 à 100 km, ~19 à 1000 km
 export const ESTIMATE_RANK = [100, 70, 50, 30, 20]; // points selon le classement (ex æquo = même rang)
 export const ESTIMATE_OTHERS = 10;
 export const ESTIMATE_EXACT_BONUS = 50;
@@ -43,6 +44,14 @@ export function scoreAnswers(q, sol, answers, geo) {
     for (const [pid, a] of entries) {
       const lat = Number(a.v?.lat), lon = Number(a.v?.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (target.mode === "point" || target.mode === "border") { // Géo-défi
+        const inside = target.mode === "border" && !!geo.inCountry(target.country, lon, lat);
+        const km = Math.round(target.mode === "point" ? geo.distanceKm({ lat, lon }, target)
+          : inside ? 0 : (geo.distanceToCountryKm?.(target.country, lon, lat) ?? geo.distanceKm({ lat, lon }, target)));
+        const points = inside ? BASE : Math.round(BASE * Math.exp(-km / GEO_SCALE_KM));
+        res[pid] = { v: { lat, lon }, km, inside, correct: inside || (target.mode === "point" && km <= 100), points };
+        continue;
+      }
       const inside = !!geo.inCountry(target.country, lon, lat);
       const km = Math.round(geo.distanceKm({ lat, lon }, target));
       const points = inside ? BASE : Math.round(BASE * Math.max(0, 1 - km / MAP_MAX_KM));

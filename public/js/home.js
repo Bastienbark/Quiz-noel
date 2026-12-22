@@ -5,6 +5,7 @@ import { WORDS } from "./dico.js";
 import { DICO_FOUND, DICO_FOOLED, INVENT_PER_VOTE } from "./scoring.js";
 import { FAKE_WORDS } from "./invent.js";
 import { PAIRS } from "./undercover.js";
+import { COUNTRIES, ZONES, GEO_KINDS, buildGeoQuestions } from "./geo.js";
 
 export const INVENT_MAX_WORDS = 20;
 
@@ -81,6 +82,7 @@ function setupView() {
           <label><input type="radio" name="game" value="quiz" checked><span>🎄 <b>Quiz de Noël</b><br><small>QCM, vrai/faux, carte, estimation</small></span></label>
           <label><input type="radio" name="game" value="dico"><span>📖 <b>Jeu du dictionnaire</b><br><small>Retrouver la vraie définition</small></span></label>
           <label><input type="radio" name="game" value="invent"><span>🤪 <b>Le mot qui n'existe pas</b><br><small>La définition la plus drôle</small></span></label>
+          <label><input type="radio" name="game" value="geo"><span>🌍 <b>Géo-défi</b><br><small>Drapeaux, pays, capitales sur la carte</small></span></label>
           <label><input type="radio" name="game" value="undercover"><span>🕵️ <b>Undercover de Noël</b><br><small>Lutins, Père Noël, Père Fouettard</small></span></label>
         </div>
 
@@ -141,6 +143,22 @@ function setupView() {
             </select></label>
         </div>
 
+        <div data-for="geo" hidden>
+          <p class="muted">Un drapeau, un pays ou une capitale s'affiche : chacun place son repère sur la carte de son téléphone.
+            Plus on est près, plus on marque de points (100 pts dans le bon pays ou pile sur la capitale).</p>
+          <h2>Que faut-il placer ?</h2>
+          ${Object.entries(GEO_KINDS).map(([k, label]) => `<label class="check"><input type="checkbox" name="gkind" value="${k}" checked> ${label}</label>`).join("")}
+          <h2>Réglages</h2>
+          <label class="field">Zone
+            <select name="gzone">${Object.entries(ZONES).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+          <label class="field">Difficulté
+            <select name="glevel"><option value="easy">Facile : pays très connus</option><option value="all" selected>Tous les pays (${COUNTRIES.length})</option></select></label>
+          <label class="field">Nombre de questions
+            <select name="gcount">${[10, 15, 20, 30].map((n) => `<option ${n === 15 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+          <label class="field">Temps par question
+            <select name="gdur">${[20, 30, 45, 60].map((n) => `<option value="${n}" ${n === 30 ? "selected" : ""}>${n} s</option>`).join("")}</select></label>
+        </div>
+
         <div data-for="undercover" hidden>
           <p class="muted">Chacun reçoit un mot de Noël secret. Les 🧝 Lutins ont tous le même mot, le 🎅 Père Noël a un mot proche
             (sans le savoir !) et le 🧹 Père Fouettard n'a pas de mot. À tour de rôle, chacun dit un indice à voix haute,
@@ -188,7 +206,11 @@ function setupView() {
     if (game === "quiz" && !themes.length) return toast("Choisis au moins un thème");
     e.target.querySelector("[type=submit]").disabled = true;
     try {
-      const code = await createGame(game === "undercover" ? {
+      if (game === "geo" && !f.getAll("gkind").length) { e.target.querySelector("[type=submit]").disabled = false; return toast("Choisis au moins un type de question"); }
+      const code = await createGame(game === "geo" ? {
+        game, count: Number(f.get("gcount")), durShort: Number(f.get("gdur")), durLong: Number(f.get("gdur")),
+        kinds: f.getAll("gkind"), zone: f.get("gzone"), level: f.get("glevel"), autoReveal: f.get("autoReveal") === "on",
+      } : game === "undercover" ? {
         game, count: Number(f.get("ucount")), durShort: Number(f.get("uvote")), durLong: 0,
         ucUnder: f.get("uunder"), ucWhite: f.get("uwhite"), autoReveal: f.get("autoReveal") === "on",
       } : game === "invent" ? {
@@ -244,6 +266,10 @@ async function createGame(opts) {
 
   const questions = [], solutions = [];
   const picked = opts.game !== "quiz" ? [] : shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
+  if (opts.game === "geo") {
+    const g = buildGeoQuestions(opts);
+    questions.push(...g.questions); solutions.push(...g.solutions);
+  }
   if (opts.game === "invent") {
     for (const [i, w] of shuffle(FAKE_WORDS).slice(0, opts.count).entries()) {
       questions.push({ id: `i${i}`, type: "invent", q: w });
@@ -280,6 +306,7 @@ async function createGame(opts) {
     master: user.uid,
     game: opts.game || "quiz",
     ...(opts.game === "undercover" ? { ucUnder: opts.ucUnder, ucWhite: opts.ucWhite } : {}),
+    ...(opts.game === "geo" ? { zone: opts.zone } : {}),
     createdAt: now(),
     durShort: opts.durShort,
     durLong: opts.durLong,

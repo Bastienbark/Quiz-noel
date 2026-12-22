@@ -68,6 +68,10 @@ Points : **+100** si tu trouves la vraie définition, **+50** par joueur piégé
 
 Un mot inventé, qui sonne comme du vrai français, s'affiche sur la TV. Chaque joueur lui écrit une définition de 20 mots maximum, puis tout le monde vote pour la meilleure. On ne peut pas voter pour la sienne. Chaque vote reçu rapporte **+100**. On joue plusieurs manches et le plus gros total gagne. Les mots sont dans `public/js/invent.js`.
 
+## Géo-défi
+
+Un drapeau, un nom de pays ou une capitale s'affiche, et chacun place son repère sur la carte de son téléphone. On peut zoomer en pinçant l'écran. Les points dépendent de la distance : **100** dans le bon pays, ou pile sur la capitale, puis environ 85 à 100 km, 50 à 400 km et 19 à 1 000 km. Le maître du jeu choisit les types de questions, la zone (monde, Europe, Afrique, Amériques, Asie et Océanie), la difficulté, ainsi que le nombre et la durée des questions. La carte s'ouvre directement sur la zone choisie. Il y a 116 pays dans `public/js/geo.js`. Les drapeaux viennent de flagcdn.com.
+
 ## Undercover de Noël
 
 Chaque joueur reçoit un mot secret sur son téléphone : il faut toucher la carte pour l'afficher.

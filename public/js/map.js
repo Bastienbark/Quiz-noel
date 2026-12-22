@@ -20,6 +20,15 @@ export function makeGeo(world) {
       const f = world.countries.find((c) => c.properties.name === name);
       return f ? d3.geoContains(f, [lon, lat]) : false;
     },
+    // distance (km) entre un point et la frontière la plus proche d'un pays
+    distanceToCountryKm(name, lon, lat) {
+      const f = world.countries.find((c) => c.properties.name === name);
+      if (!f) return null;
+      const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+      let best = Infinity;
+      for (const p of polys) for (const ring of p) for (const pt of ring) best = Math.min(best, d3.geoDistance(pt, [lon, lat]));
+      return best * 6371;
+    },
     distanceKm(a, b) {
       return d3.geoDistance([a.lon, a.lat], [b.lon, b.lat]) * 6371;
     },
@@ -30,7 +39,7 @@ export function makeGeo(world) {
  * Crée une carte du monde dans `el`.
  * interactive : zoom/déplacement + toucher pour placer un repère (onPick({lat, lon})).
  */
-export async function createMap(el, { interactive = false, onPick } = {}) {
+export async function createMap(el, { interactive = false, onPick, view = null } = {}) {
   const world = await loadWorld();
   const projection = d3.geoNaturalEarth1().fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
   const path = d3.geoPath(projection);
@@ -70,10 +79,23 @@ export async function createMap(el, { interactive = false, onPick } = {}) {
     }
   }
 
+  // Cadrage initial sur une zone : view = [[lonOuest, latSud], [lonEst, latNord]]
+  function viewTransform(v) {
+    const pts = [[v[0][0], v[0][1]], [v[1][0], v[1][1]], [v[0][0], v[1][1]], [v[1][0], v[0][1]], [(v[0][0] + v[1][0]) / 2, v[1][1]], [(v[0][0] + v[1][0]) / 2, v[0][1]]]
+      .map((p) => projection(p)).filter(Boolean);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const kk = Math.max(1, Math.min(8, 0.95 / Math.max((x1 - x0) / W, (y1 - y0) / H)));
+    const tx = Math.min(0, Math.max(W - W * kk, W / 2 - ((x0 + x1) / 2) * kk));
+    const ty = Math.min(0, Math.max(H - H * kk, H / 2 - ((y0 + y1) / 2) * kk));
+    return { k: kk, tx, ty };
+  }
+
   if (interactive) {
     const zoom = d3.zoom().scaleExtent([1, 12]).translateExtent([[0, 0], [W, H]])
       .on("zoom", (e) => { g.attr("transform", e.transform); k = e.transform.k; draw(); });
     svg.call(zoom).on("dblclick.zoom", null);
+    if (view) { const t = viewTransform(view); svg.call(zoom.transform, d3.zoomIdentity.translate(t.tx, t.ty).scale(t.k)); }
     svg.on("click", (e) => {
       const [x, y] = d3.pointer(e, g.node());
       const ll = projection.invert([x, y]);
@@ -83,6 +105,8 @@ export async function createMap(el, { interactive = false, onPick } = {}) {
       onPick?.({ lon: +ll[0].toFixed(3), lat: +ll[1].toFixed(3) });
     });
   }
+
+  if (!interactive && view) { const t = viewTransform(view); k = t.k; g.attr("transform", `translate(${t.tx},${t.ty}) scale(${t.k})`); draw(); }
 
   return {
     setMarkers(list) { markers = list || []; draw(); },

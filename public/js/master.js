@@ -5,6 +5,7 @@ import {
 } from "./ui.js";
 import { THEMES } from "./questions.js";
 import { scoreAnswers, buildDicoOptions, scoreDico, buildInventOptions, scoreInvent, normalizeText } from "./scoring.js";
+import { flagUrl } from "./geo.js";
 import { dealRoles, tally, winner, ucScores, ROLES, roleCounts } from "./undercover.js";
 import { loadWorld, makeGeo } from "./map.js";
 import { rememberGame, forgetGame } from "./home.js";
@@ -30,7 +31,7 @@ export async function masterView(code) {
   const isInvent = meta.game === "invent";
   const isWV = isDico || isInvent;          // jeux « écrire puis voter »
   const isUC = meta.game === "undercover";
-  const GAME_NAME = { quiz: "le Quiz de Noël", dico: "le jeu du dictionnaire", invent: "Le mot qui n'existe pas", undercover: "l'Undercover de Noël" }[meta.game || "quiz"];
+  const GAME_NAME = { quiz: "le Quiz de Noël", dico: "le jeu du dictionnaire", invent: "Le mot qui n'existe pas", undercover: "l'Undercover de Noël", geo: "le Géo-défi" }[meta.game || "quiz"];
   const unitThis = isUC ? "cette manche" : isWV ? "ce mot" : "cette question";
   const unitCount = (n) => `${n} ${isUC ? "manche" : isWV ? "mot" : "question"}${n > 1 ? "s" : ""}`;
   let game = { meta };
@@ -625,13 +626,14 @@ export async function masterView(code) {
 
     root().innerHTML = `<section class="screen master">
       <div class="qhead">
-        <span>Question ${st.index + 1}/${total} · ${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}</span>
+        <span>Question ${st.index + 1}/${total} · ${esc(THEMES[q.theme] || (q.theme === "geo" ? "🌍 Géo-défi" : ""))} · ${TYPE_LABEL[q.type]}</span>
         ${timed ? `<span class="timer" data-timer></span>` : ""}
       </div>
       ${timed ? `<div class="timerbar"><div data-timerbar></div></div>` : ""}
       ${st.breakScreen ? `<div class="banner">🍽️ Pause repas affichée sur tous les écrans</div>`
         : st.paused ? `<div class="banner">⏸️ En pause — les joueurs peuvent encore réfléchir et répondre</div>` : ""}
       <div class="card">
+        ${q.flag ? `<img class="flag" src="${flagUrl(q.flag)}" alt="">` : ""}
         <p class="question">${esc(q.q)}</p>
         <p class="solution">✅ ${esc(answerText(q, sol))}</p>
         ${st.phase === "reveal" && sol.info ? `<p class="info">💡 ${esc(sol.info)}</p>` : ""}

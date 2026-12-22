@@ -5,6 +5,7 @@ import {
 } from "./ui.js";
 import { normalizeText, wordCount } from "./scoring.js";
 import { ROLES } from "./undercover.js";
+import { flagUrl, ZONE_VIEW } from "./geo.js";
 import { INVENT_MAX_WORDS } from "./home.js";
 import { THEMES } from "./questions.js";
 import { createMap } from "./map.js";
@@ -394,13 +395,14 @@ export async function playerView(code) {
           <textarea id="dico-def" maxlength="100" rows="3" placeholder="Ta fausse définition…"></textarea>
           <button class="btn primary big" data-action="sendDef">Envoyer ma définition</button></div>`;
     }
-    const label = q.type === "dico" || q.type === "invent" ? "✍️ Invente une définition" : `${esc(THEMES[q.theme] || "")} · ${TYPE_LABEL[q.type]}`;
+    const label = q.type === "dico" || q.type === "invent" ? "✍️ Invente une définition" : `${esc(THEMES[q.theme] || (q.theme === "geo" ? "🌍 Géo-défi" : ""))} · ${TYPE_LABEL[q.type]}`;
     root().innerHTML = `<section class="screen player-q">
       ${header()}
       <div class="qhead"><span>${st.index + 1}/${total} · ${label}</span>
         <span class="timer" data-timer></span></div>
       <div class="timerbar"><div data-timerbar></div></div>
       <div id="pause-banner" class="banner" ${st.paused ? "" : "hidden"}>⏸️ Pause — prends ton temps, tu peux encore répondre</div>
+      ${q.flag ? `<img class="flag" src="${flagUrl(q.flag)}" alt="Drapeau à identifier">` : ""}
       <p class="question ${q.type === "dico" || q.type === "invent" ? "dico-word" : ""}">${esc(q.q)}</p>
       ${input}
       <p id="answer-status" class="status"></p>
@@ -421,7 +423,7 @@ export async function playerView(code) {
     if (q.type === "map") {
       const idx = st.index;
       createMap(document.getElementById("map"), {
-        interactive: true,
+        interactive: true, view: ZONE_VIEW[game.meta?.zone] || null,
         onPick: (pt) => { pendingPin = pt; applyAnswerUI(); },
       }).then((m) => {
         if (S().index !== idx || S().phase !== "question") return;

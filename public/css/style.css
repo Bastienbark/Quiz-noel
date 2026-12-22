@@ -261,3 +261,6 @@ button.card { border: 0; width: 100%; font: inherit; color: inherit; cursor: poi
 .uc-roles-grid { display: flex; flex-wrap: wrap; gap: .6em; justify-content: center; }
 .uc-roles-grid span { background: rgba(255,255,255,.12); border-radius: 12px; padding: .4em .8em; font-size: 1.2em; color: #fff; }
 .controls > .card { grid-column: 1 / -1; margin: 0; }
+.flag { display: block; margin: 4px auto; max-width: 70%; max-height: 140px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.35); background: #fff; }
+.flag.tv { max-height: 22vh; max-width: 40vw; }
+.flag.tv.small { max-height: 12vh; }
