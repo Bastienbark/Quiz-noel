@@ -23,7 +23,7 @@ export async function tvView(code) {
   const inUcRound = (st) => isUC() && st.phase && !["lobby", "scores", "end"].includes(st.phase);
 
   let gone = false;
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote", "uc"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
     if (gone) return;
     if (g.meta === null) { // partie supprimée par le maître du jeu
       gone = true;
@@ -32,6 +32,8 @@ export async function tvView(code) {
       return;
     }
     game = g;
+    game.uc = g.reveal?.uc || null;
+    game.vote = g.state?.voteOptions ? { index: g.state.index, options: g.state.voteOptions } : null;
     render();
     updateLive();
   });

@@ -46,11 +46,13 @@ export async function masterView(code) {
   const save = (patch) => update(gref(code), patch);
 
   let deleted = false;
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote", "uc", "guess"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
     if (deleted) return;
     if (g.meta === null) { deleted = true; forgetGame(code); root().innerHTML = deletedScreen(code); return; }
     game = g;
+    game.uc = g.reveal?.uc || null; // Undercover : état public rangé dans « reveal/uc » (compatible avec les règles d'origine)
     watchAnswers();
+    if (S().phase === "vote") { answers = votesOf(game.players, S().qkey ?? S().index); }
     syncAnswered();
     render();
   });
@@ -71,8 +73,12 @@ export async function masterView(code) {
     else reveal();
   }
 
+  // Votes : rangés dans players/<pid>/votes/<clé> (autorisé par les règles d'origine)
+  const votesOf = (players, key) => Object.fromEntries(Object.entries(players || {})
+    .filter(([, p]) => p?.votes && p.votes[key] !== undefined && p.votes[key] !== null).map(([pid, p]) => [pid, { v: p.votes[key] }]));
+
   const currentKey = (st) =>
-    st.phase === "vote" ? `votes/${st.qkey ?? st.index}`
+    st.phase === "vote" ? `players:${st.qkey ?? st.index}`
       : st.phase === "question" || st.phase === "reveal" ? `answers/${st.index}` : null;
 
   function watchAnswers() {
@@ -83,6 +89,7 @@ export async function masterView(code) {
     answers = {};
     watchedKey = key;
     if (key === null) return;
+    if (key.startsWith("players:")) { answers = votesOf(game.players, key.slice(8)); return; } // suivi via l'abonnement « players »
     unwatchAnswers = onValue(gref(code, key), (s) => {
       answers = s.val() || {};
       syncAnswered();
@@ -122,7 +129,6 @@ export async function masterView(code) {
         paused: false, breakScreen: false,
       },
       reveal: null,
-      ...(isWV ? { vote: null } : {}), // n'écrit que ce que le jeu utilise (compatible avec les anciennes règles)
     });
   }
 
@@ -145,7 +151,7 @@ export async function masterView(code) {
       await save({
         "state/phase": "vote", "state/duration": secs * 1000, "state/endsAt": now() + secs * 1000,
         "state/paused": false, "state/remaining": null, "state/answered": null,
-        vote: { index: i, options: options.map((o) => ({ text: o.text })) },
+        "state/voteOptions": options.map((o) => ({ text: o.text })),
       });
     } finally {
       busy = false;
@@ -156,7 +162,7 @@ export async function masterView(code) {
     const sol = (await get(gref(code, `solutions/${i}`))).val() || solutions[i];
     const options = (sol.options || []).map((o) => ({ ...o, owners: o.owners || [] }));
     const knew = sol.knew || [];
-    const votes = (await get(gref(code, `votes/${i}`))).val() || {};
+    const votes = votesOf((await get(gref(code, "players"))).val(), S().qkey ?? i);
     const players = game.players || {};
     const valid = Object.fromEntries(Object.entries(votes).filter(([pid]) => players[pid]));
     const results = isInvent ? scoreInvent(options, valid) : scoreDico(options, valid, knew);
@@ -219,12 +225,15 @@ export async function masterView(code) {
     const deal = dealRoles(ids, solutions[i].answer, { under: game.meta.ucUnder || "auto", white: game.meta.ucWhite || "auto" });
     const roles = Object.fromEntries(Object.entries(deal.secrets).map(([pid, x]) => [pid, x.role]));
     solutions[i] = { ...solutions[i], roles, civilWord: deal.civilWord, underWord: deal.underWord };
-    const secrets = Object.fromEntries(Object.entries(deal.secrets).map(([pid, x]) => [pid, { ...x, index: i }]));
+    const perPlayer = {};
+    for (const [pid, x] of Object.entries(deal.secrets)) {
+      perPlayer[`players/${pid}/secret`] = { ...x, index: i }; // mot secret du joueur
+      perPlayer[`players/${pid}/guess`] = null;
+    }
     await save({
       [`solutions/${i}/roles`]: roles, [`solutions/${i}/civilWord`]: deal.civilWord, [`solutions/${i}/underWord`]: deal.underWord,
-      secrets,
-      uc: { index: i, order: deal.order, alive: Object.fromEntries(ids.map((p) => [p, true])), counts: deal.counts, voteRound: 0 },
-      guess: null, reveal: null, vote: null,
+      ...perPlayer,
+      reveal: { uc: { index: i, order: deal.order, alive: Object.fromEntries(ids.map((p) => [p, true])), counts: deal.counts, voteRound: 0 } },
       state: { phase: "uc-talk", index: i, qkey: `${i}-0`, paused: false, breakScreen: false },
     });
   }
@@ -234,7 +243,7 @@ export async function masterView(code) {
     const vr = (uc.voteRound || 0) + 1;
     const secs = game.meta.durShort || 60;
     await save({
-      "uc/voteRound": vr, "uc/candidates": candidates, "uc/note": candidates ? "tie" : null,
+      "reveal/uc/voteRound": vr, "reveal/uc/candidates": candidates, "reveal/uc/note": candidates ? "tie" : null,
       state: { phase: "vote", index: st.index, qkey: `${st.index}-${vr}`, duration: secs * 1000, endsAt: now() + secs * 1000,
         paused: false, breakScreen: false },
     });
@@ -247,11 +256,11 @@ export async function masterView(code) {
     try {
       const alive = Object.keys(uc.alive || {}).filter((p) => uc.alive[p] && game.players?.[p]);
       const candidates = uc.candidates?.length ? uc.candidates.filter((p) => alive.includes(p)) : alive;
-      const raw = (await get(gref(code, `votes/${st.qkey}`))).val() || {};
+      const raw = votesOf((await get(gref(code, "players"))).val(), st.qkey);
       const votes = Object.fromEntries(Object.entries(raw).filter(([pid, v]) => alive.includes(pid) && v.v !== pid));
       const { top } = tally(votes, candidates);
       if (!top.length) { // personne n'a voté
-        await save({ "state/phase": "uc-talk", "uc/note": "novote", "uc/candidates": null });
+        await save({ "state/phase": "uc-talk", "reveal/uc/note": "novote", "reveal/uc/candidates": null });
         return;
       }
       if (top.length > 1 && !uc.candidates) { busy = false; await ucStartVote(top); return; } // égalité → second vote
@@ -268,7 +277,7 @@ export async function masterView(code) {
     const role = roles[pid];
     const alive = { ...(uc.alive || {}), [pid]: false };
     const eliminated = [...(uc.eliminated || []), { pid, role }];
-    const patch = { "uc/alive": alive, "uc/eliminated": eliminated, "uc/elim": { pid, role }, "uc/candidates": null, "uc/note": null };
+    const patch = { "reveal/uc/alive": alive, "reveal/uc/eliminated": eliminated, "reveal/uc/elim": { pid, role }, "reveal/uc/candidates": null, "reveal/uc/note": null };
     if (role === "white") {
       await save({ ...patch, "state/phase": "uc-white", "state/paused": false });
       return;
@@ -282,8 +291,8 @@ export async function masterView(code) {
     const st = S(); const uc = UC();
     if (st.phase !== "uc-white") return;
     const roles = solutions[st.index].roles;
-    const g = game.guess?.[uc.elim?.pid];
-    await save({ "uc/guessResult": { text: g?.v || "", ok } });
+    const g = game.players?.[uc.elim?.pid]?.guess;
+    await save({ "reveal/uc/guessResult": { text: g?.v || "", ok } });
     if (ok) return ucEndRound("white");
     const w = winner(roles, present(uc.alive || {}));
     if (w) await ucEndRound(w);
@@ -295,7 +304,7 @@ export async function masterView(code) {
     const sol = solutions[i];
     const pts = ucScores(sol.roles, { winner: w });
     const patch = {
-      "uc/result": { winner: w, civilWord: sol.civilWord, underWord: sol.underWord, roles: sol.roles, points: pts },
+      "reveal/uc/result": { winner: w, civilWord: sol.civilWord, underWord: sol.underWord, roles: sol.roles, points: pts },
       "state/phase": "reveal", "state/paused": false,
     };
     for (const [pid, p] of Object.entries(pts)) if (game.players?.[pid]) patch[`scores/${pid}`] = (game.scores?.[pid] || 0) + p;
@@ -338,7 +347,7 @@ export async function masterView(code) {
     }
     if (st.phase === "uc-elim") b.push(`<button class="btn primary" data-action="ucNextTurn">🗣️ Nouveau tour d'indices</button>`);
     if (st.phase === "uc-white") {
-      const g = game.guess?.[uc.elim?.pid];
+      const g = game.players?.[uc.elim?.pid]?.guess;
       const auto = g && normalizeText(g.v) === normalizeText(sol.civilWord);
       b.push(`<div class="card center"><p>🧹 <b>${esc(pname(uc.elim?.pid))}</b> était le Père Fouettard et tente de deviner le mot des lutins.</p>
         <p class="question">${g ? `« ${esc(g.v)} »` : "⏳ En attente de sa proposition…"}</p>

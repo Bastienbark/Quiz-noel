@@ -35,16 +35,11 @@ export async function playerView(code) {
   let wordVisible = false;
   const isUC = () => game.meta?.game === "undercover";
 
-  // Undercover : chaque joueur ne lit que son propre mot secret
+  // Undercover : le mot secret du joueur est rangé dans sa fiche (players/<pid>/secret)
   function watchSecret() {
-    if (secretFor === pid) return;
-    unwatchSecret?.(); unwatchSecret = null; secret = null; secretFor = pid;
-    if (!pid) return;
-    unwatchSecret = onValue(gref(code, `secrets/${pid}`), (s) => {
-      const next = s.val();
-      if (next?.index !== secret?.index) wordVisible = false; // nouvelle manche : mot caché par défaut
-      secret = next; lastKey = null; render();
-    }, () => { secret = null; secretFor = null; setTimeout(watchSecret, 2000); }); // refus temporaire → on réessaie
+    const next = pid ? game.players?.[pid]?.secret || null : null;
+    if (next?.index !== secret?.index) wordVisible = false; // nouvelle manche : mot caché par défaut
+    secret = next;
   }
 
   const S = () => game.state || {};
@@ -86,7 +81,7 @@ export async function playerView(code) {
   }
 
   let gone = false;
-  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal", "vote", "uc"], (g) => {
+  subscribeGame(code, ["meta", "state", "questions", "players", "scores", "reveal"], (g) => {
     if (gone) return;
     if (g.meta === null) { // partie supprimée par le maître du jeu
       gone = true;
@@ -95,6 +90,8 @@ export async function playerView(code) {
       return;
     }
     game = g;
+    game.uc = g.reveal?.uc || null;
+    game.vote = g.state?.voteOptions ? { index: g.state.index, options: g.state.voteOptions } : null;
     // Retiré par le MJ, ou repris sur un autre appareil ?
     if (pid && game.players) {
       const p = game.players[pid];
@@ -135,9 +132,9 @@ export async function playerView(code) {
     }
     const vk = st.qkey ?? i;
     if (st.phase === "vote" && !(vk in myVotes)) {
-      myVotes[vk] = undefined;
-      const v = (await get(gref(code, `votes/${vk}/${pid}`))).val();
-      if (v) { myVotes[vk] = v.v; applyVoteUI(); }
+      const v = game.players?.[pid]?.votes?.[vk];
+      myVotes[vk] = v === null ? undefined : v;
+      if (v !== undefined && v !== null) applyVoteUI();
     }
   }
 
@@ -146,7 +143,7 @@ export async function playerView(code) {
     if (st.phase !== "vote") return;
     if (timeLeft(st) <= 0) return toast("Trop tard ! ⏱️");
     try {
-      await set(gref(code, `votes/${st.qkey ?? st.index}/${pid}`), { v: opt });
+      await set(gref(code, `players/${pid}/votes/${st.qkey ?? st.index}`), opt);
       myVotes[st.qkey ?? st.index] = opt;
       applyVoteUI();
       if (navigator.vibrate) navigator.vibrate(40);
@@ -246,7 +243,7 @@ export async function playerView(code) {
     sendGuess: async () => {
       const text = document.getElementById("uc-guess").value.trim().slice(0, 40);
       if (!text) return toast("Écris ta proposition");
-      try { await set(gref(code, `guess/${pid}`), { v: text }); toast("Proposition envoyée !"); lastKey = null; render(); }
+      try { await set(gref(code, `players/${pid}/guess`), { v: text, index: S().index }); toast("Proposition envoyée !"); lastKey = null; render(); }
       catch { toast("Envoi impossible, réessaie"); }
     },
     vote: (el) => submitVote(Number(el.dataset.opt)),

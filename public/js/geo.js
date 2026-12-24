@@ -144,8 +144,8 @@ export const GEO_KINDS = { flag: "Drapeaux", country: "Pays", capital: "Capitale
 export const flagUrl = (code) => `https://flagcdn.com/w320/${code}.png`;
 
 // Construit les questions d'une partie
-export function buildGeoQuestions({ count, kinds, zone, level }, random = Math.random) {
-  const pool = COUNTRIES.filter((c) => (zone === "monde" || c.zone === zone) && (level === "all" || c.level === 1));
+export function buildGeoQuestions({ count, kinds, zone, level, pool: given }, random = Math.random) {
+  const pool = given || COUNTRIES.filter((c) => (zone === "monde" || c.zone === zone) && (level === "all" || c.level === 1));
   const shuffled = [...pool];
   for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
   const questions = [], solutions = [];

@@ -239,6 +239,26 @@ function setupView() {
   };
 }
 
+// Évite de reproposer les mêmes questions d'une partie à l'autre (mémorisé sur le téléphone du maître du jeu).
+// On prend d'abord ce qui n'a jamais été joué ; quand tout a été vu, on recommence avec les plus anciennes.
+function pickFresh(game, items, count, idOf) {
+  const key = `noelquiz:seen:${game}`;
+  let used = [];
+  try { used = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* */ }
+  const usedSet = new Set(used);
+  let picked = shuffle(items.filter((x) => !usedSet.has(idOf(x)))).slice(0, count);
+  if (picked.length < count) {
+    const byId = new Map(items.map((x) => [idOf(x), x]));
+    const oldest = used.map((id) => byId.get(id)).filter(Boolean); // du plus ancien au plus récent
+    picked = [...picked, ...oldest.slice(0, count - picked.length)];
+    used = []; // tout a été vu : on repart de zéro
+  }
+  const pickedIds = new Set(picked.map(idOf));
+  const next = [...used.filter((id) => !pickedIds.has(id)), ...pickedIds];
+  try { localStorage.setItem(key, JSON.stringify(next.slice(-1000))); } catch { /* */ }
+  return shuffle(picked);
+}
+
 function shuffle(arr) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -265,25 +285,26 @@ async function createGame(opts) {
   }
 
   const questions = [], solutions = [];
-  const picked = opts.game !== "quiz" ? [] : shuffle(BANK.filter((q) => opts.themes.includes(q.theme))).slice(0, opts.count);
+  const picked = opts.game !== "quiz" ? [] : pickFresh("quiz", BANK.filter((q) => opts.themes.includes(q.theme)), opts.count, (q) => q.id);
   if (opts.game === "geo") {
-    const g = buildGeoQuestions(opts);
+    const pool = COUNTRIES.filter((c) => (opts.zone === "monde" || c.zone === opts.zone) && (opts.level === "all" || c.level === 1));
+    const g = buildGeoQuestions({ ...opts, pool: pickFresh("geo", pool, opts.count, (c) => c.flag) });
     questions.push(...g.questions); solutions.push(...g.solutions);
   }
   if (opts.game === "invent") {
-    for (const [i, w] of shuffle(FAKE_WORDS).slice(0, opts.count).entries()) {
+    for (const [i, w] of pickFresh("invent", FAKE_WORDS, opts.count, (w) => w).entries()) {
       questions.push({ id: `i${i}`, type: "invent", q: w });
       solutions.push({ answer: "", info: "" });
     }
   }
   if (opts.game === "undercover") {
-    for (const [i, pair] of shuffle(PAIRS).slice(0, opts.count).entries()) {
+    for (const [i, pair] of pickFresh("undercover", PAIRS, opts.count, (p) => p.join("|")).entries()) {
       questions.push({ id: `u${i}`, type: "uc", q: `Manche ${i + 1}` });
       solutions.push({ answer: pair, info: "" });
     }
   }
   if (opts.game === "dico") {
-    for (const [i, x] of shuffle(WORDS).slice(0, opts.count).entries()) {
+    for (const [i, x] of pickFresh("dico", WORDS, opts.count, (x) => x.w).entries()) {
       questions.push({ id: `d${i}`, type: "dico", q: x.w });
       solutions.push({ answer: x.d, info: "" });
     }

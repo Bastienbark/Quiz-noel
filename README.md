@@ -96,7 +96,7 @@ Ces réglages se modifient en haut de `public/js/scoring.js`.
 
 ## Ajouter des questions
 
-Tout se trouve dans `public/js/questions.js`. Il y a 65 questions réparties sur 5 thèmes. Pour une question QCM, la bonne réponse peut être à n'importe quelle position : les choix sont mélangés à chaque partie. Pour une question « carte », `country` doit reprendre le nom anglais du pays dans *world-atlas* (par ex. `"United States of America"`).
+Tout se trouve dans `public/js/questions.js`. Il y a 117 questions réparties sur 5 thèmes. Le téléphone du maître du jeu retient les questions déjà jouées, pour ne pas les reproposer avant d'avoir fait le tour. Pour une question QCM, la bonne réponse peut être à n'importe quelle position : les choix sont mélangés à chaque partie. Pour une question « carte », `country` doit reprendre le nom anglais du pays dans *world-atlas* (par ex. `"United States of America"`).
 
 ## Structure
 
