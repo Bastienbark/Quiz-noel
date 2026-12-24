@@ -1,5 +1,5 @@
 // Service worker : l'appli s'ouvre même avec un Wi-Fi capricieux.
-const VERSION = "noel-quiz-v11";
+const VERSION = "noel-quiz-v12";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/style.css",
   "./js/app.js", "./js/home.js", "./js/master.js", "./js/player.js", "./js/tv.js",

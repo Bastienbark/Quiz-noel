@@ -184,8 +184,12 @@ function setupView() {
             </select></label>
         </div>
 
-        <label class="check"><input type="checkbox" name="autoReveal" checked>
-          Passer à l'étape suivante dès que tout le monde a répondu</label>
+        <h2>Passage à la question suivante</h2>
+        <div class="seg seg-radio">
+          <label><input type="radio" name="flow" value="auto" checked><span>⚡ Automatique<small>Dès que tout le monde a répondu, la réponse s'affiche puis la suite arrive toute seule</small></span></label>
+          <label><input type="radio" name="flow" value="manual"><span>🎩 Maître du jeu<small>C'est le maître du jeu qui révèle la réponse et passe à la suite</small></span></label>
+        </div>
+        <p class="muted">Tu pourras encore changer ce choix avant de lancer la partie, et même en cours de jeu.</p>
 
         <button class="btn primary big" type="submit">Créer la partie</button>
         <button class="btn ghost" type="button" data-action="back">Retour</button>
@@ -209,26 +213,26 @@ function setupView() {
       if (game === "geo" && !f.getAll("gkind").length) { e.target.querySelector("[type=submit]").disabled = false; return toast("Choisis au moins un type de question"); }
       const code = await createGame(game === "geo" ? {
         game, count: Number(f.get("gcount")), durShort: Number(f.get("gdur")), durLong: Number(f.get("gdur")),
-        kinds: f.getAll("gkind"), zone: f.get("gzone"), level: f.get("glevel"), autoReveal: f.get("autoReveal") === "on",
+        kinds: f.getAll("gkind"), zone: f.get("gzone"), level: f.get("glevel"), flow: f.get("flow"),
       } : game === "undercover" ? {
         game, count: Number(f.get("ucount")), durShort: Number(f.get("uvote")), durLong: 0,
-        ucUnder: f.get("uunder"), ucWhite: f.get("uwhite"), autoReveal: f.get("autoReveal") === "on",
+        ucUnder: f.get("uunder"), ucWhite: f.get("uwhite"), flow: f.get("flow"),
       } : game === "invent" ? {
         game, count: Number(f.get("icount")), durShort: Number(f.get("ivote")), durLong: Number(f.get("iwrite")),
-        autoReveal: f.get("autoReveal") === "on",
+        flow: f.get("flow"),
       } : game === "dico" ? {
         game,
         count: Number(f.get("dcount")),
         durShort: Number(f.get("dvote")),
         durLong: Number(f.get("dwrite")),
-        autoReveal: f.get("autoReveal") === "on",
+        flow: f.get("flow"),
       } : {
         game,
         themes,
         count: Number(f.get("count")),
         durShort: Number(f.get("durShort")),
         durLong: Number(f.get("durLong")),
-        autoReveal: f.get("autoReveal") === "on",
+        flow: f.get("flow"),
       });
       location.href = `?g=${code}&m=mj`;
     } catch (err) {
@@ -331,7 +335,7 @@ async function createGame(opts) {
     createdAt: now(),
     durShort: opts.durShort,
     durLong: opts.durLong,
-    autoReveal: opts.autoReveal,
+    flow: opts.flow || "auto",
     total: questions.length,
   });
   await update(gref(code), {

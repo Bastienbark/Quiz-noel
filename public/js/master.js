@@ -40,6 +40,11 @@ export async function masterView(code) {
   let unwatchAnswers = null;
   let busy = false;        // évite les doubles révélations
   let autoRevealTimer = null;
+  let advancing = false;   // évite un double passage automatique
+  // Enchaînement : "auto" (dès que tout le monde a répondu, puis question suivante toute seule) ou "manual" (le MJ décide)
+  const flow = () => game.meta?.flow || (game.meta?.autoReveal === false ? "manual" : "auto");
+  const AUTO_NEXT_MS = { quiz: 8000, geo: 8000, dico: 15000, invent: 15000, ucElim: 8000, ucEnd: 15000 };
+  const autoNext = (ms) => ({ "state/autoNextAt": flow() === "auto" ? now() + ms : null });
   const world = loadWorld(); // préchargée pour noter les questions « carte »
 
   const S = () => game.state || {};
@@ -64,6 +69,16 @@ export async function masterView(code) {
     if (!TIMED_PHASES.includes(st.phase) || st.paused || now() < st.endsAt) return;
     afterTimer();
   }, 300);
+
+  // Enchaînement automatique : après la révélation, on passe tout seul à la suite
+  setInterval(() => {
+    const st = S();
+    if (advancing || flow() !== "auto" || !st.autoNextAt || st.paused || st.breakScreen) return;
+    if (!["reveal", "uc-elim"].includes(st.phase) || now() < st.autoNextAt) return;
+    advancing = true;
+    const p = st.phase === "uc-elim" ? actions.ucNextTurn() : actions.next();
+    Promise.resolve(p).finally(() => setTimeout(() => { advancing = false; }, 1500));
+  }, 400);
 
   // Question terminée → révélation ; pour le dictionnaire : écriture → vote → révélation
   function afterTimer() {
@@ -110,7 +125,7 @@ export async function masterView(code) {
     // Tout le monde (connecté) a répondu → révélation automatique
     clearTimeout(autoRevealTimer);
     const online = Object.entries(players).filter(([id, p]) => isOnline(p) && (!isUC || game.uc?.alive?.[id])).map(([id]) => id);
-    if (game.meta?.autoReveal && !st.paused && online.length && online.every((id) => answered[id])) {
+    if (flow() === "auto" && !st.paused && online.length && online.every((id) => answered[id])) {
       const key = watchedKey;
       autoRevealTimer = setTimeout(() => {
         const s2 = S();
@@ -186,6 +201,7 @@ export async function masterView(code) {
         const rv = await revealDico(i);
         const patch = {
           "state/phase": "reveal", "state/paused": false, "state/breakScreen": false, "state/remaining": null,
+          ...autoNext(AUTO_NEXT_MS[meta.game] || 8000),
           reveal: rv,
         };
         for (const [pid, r] of Object.entries(rv.results)) patch[`scores/${pid}`] = (game.scores?.[pid] || 0) + r.points;
@@ -201,6 +217,7 @@ export async function masterView(code) {
 
       const patch = {
         "state/phase": "reveal", "state/paused": false, "state/breakScreen": false, "state/remaining": null,
+        ...autoNext(AUTO_NEXT_MS[meta.game] || 8000),
         reveal: { index: i, answer: sol.answer, answerText: answerText(q, sol), info: sol.info || "", results },
       };
       for (const [pid, r] of Object.entries(results)) {
@@ -284,7 +301,7 @@ export async function masterView(code) {
     }
     const w = winner(roles, present(alive));
     if (w) { await save(patch); await ucEndRound(w); }
-    else await save({ ...patch, "state/phase": "uc-elim" });
+    else await save({ ...patch, "state/phase": "uc-elim", ...autoNext(AUTO_NEXT_MS.ucElim) });
   }
 
   async function ucJudgeGuess(ok) {
@@ -296,7 +313,7 @@ export async function masterView(code) {
     if (ok) return ucEndRound("white");
     const w = winner(roles, present(uc.alive || {}));
     if (w) await ucEndRound(w);
-    else await save({ "state/phase": "uc-elim" });
+    else await save({ "state/phase": "uc-elim", ...autoNext(AUTO_NEXT_MS.ucElim) });
   }
 
   async function ucEndRound(w) {
@@ -305,7 +322,7 @@ export async function masterView(code) {
     const pts = ucScores(sol.roles, { winner: w });
     const patch = {
       "reveal/uc/result": { winner: w, civilWord: sol.civilWord, underWord: sol.underWord, roles: sol.roles, points: pts },
-      "state/phase": "reveal", "state/paused": false,
+      "state/phase": "reveal", "state/paused": false, ...autoNext(AUTO_NEXT_MS.ucEnd),
     };
     for (const [pid, p] of Object.entries(pts)) if (game.players?.[pid]) patch[`scores/${pid}`] = (game.scores?.[pid] || 0) + p;
     await save(patch);
@@ -398,6 +415,7 @@ export async function masterView(code) {
     resume: () => {
       const st = S();
       const patch = { "state/paused": false, "state/breakScreen": false };
+      if (st.autoNextAt) patch["state/autoNextAt"] = now() + 5000; // la suite reprend 5 s après la pause
       if (TIMED_PHASES.includes(st.phase)) {
         patch["state/endsAt"] = now() + (st.remaining ?? 0);
         patch["state/remaining"] = null;
@@ -420,7 +438,15 @@ export async function masterView(code) {
     },
     reveal: () => (isUC ? ucCount() : reveal()),
     toVote: () => (isUC ? ucStartVote() : startVote()),
-    ucNextTurn: () => save({ "state/phase": "uc-talk", "state/paused": false }),
+    ucNextTurn: () => save({ "state/phase": "uc-talk", "state/paused": false, "state/autoNextAt": null }),
+    setFlow: (el) => {
+      const mode = el.dataset.flow;
+      const st = S();
+      const patch = { "meta/flow": mode };
+      if (["reveal", "uc-elim"].includes(st.phase)) patch["state/autoNextAt"] = mode === "auto" ? now() + 8000 : null;
+      save(patch);
+      toast(mode === "auto" ? "⚡ Enchaînement automatique" : "🎩 C'est toi qui passes à la suite");
+    },
     ucGuessOk: () => ucJudgeGuess(true),
     ucGuessKo: () => ucJudgeGuess(false),
     skip: () => {
@@ -519,6 +545,14 @@ export async function masterView(code) {
 
   const nextLabel = isUC ? "Manche suivante" : isWV ? "Mot suivant" : "Question suivante";
 
+  function flowChooser() {
+    const f = flow();
+    return `<div class="seg">
+      <button class="${f === "auto" ? "on" : ""}" data-action="setFlow" data-flow="auto">⚡ Automatique<small>Dès que tout le monde a répondu, la réponse s'affiche puis la suite arrive toute seule</small></button>
+      <button class="${f === "manual" ? "on" : ""}" data-action="setFlow" data-flow="manual">🎩 Maître du jeu<small>C'est toi qui révèles la réponse et qui passes à la suite</small></button>
+    </div>`;
+  }
+
   function controls() {
     const st = S();
     const b = [];
@@ -555,6 +589,7 @@ export async function masterView(code) {
     const st = S();
     const total = game.questions?.length || 0;
     const tools = `<div class="row small-links">
+      <button class="btn ghost" data-action="setFlow" data-flow="${flow() === "auto" ? "manual" : "auto"}">Mode : ${flow() === "auto" ? "⚡ Auto" : "🎩 Manuel"}</button>
       <button class="btn ghost" data-action="copyTv">📺 Lien écran TV</button>
       <button class="btn ghost" data-action="share">🔗 Lien joueurs</button>
       ${st.phase !== "lobby" && st.phase !== "end" ? `<button class="btn ghost danger" data-action="end">Terminer</button>` : ""}
@@ -577,6 +612,10 @@ export async function masterView(code) {
         <div class="card">
           <h2>Joueurs (${Object.keys(game.players || {}).length})</h2>
           ${playersList({ removable: true })}
+        </div>
+        <div class="card">
+          <h2>Passage à la question suivante</h2>
+          ${flowChooser()}
         </div>
         <button class="btn primary big" data-action="start">🚀 Lancer ${GAME_NAME} (${unitCount(total)})</button>
         ${delBtn}

@@ -44,6 +44,13 @@ Ouvre `http://localhost:8080`. Pour tester avec de vrais téléphones, il faut u
    - **⏭️ Passer la question** : passe directement à la suivante, sans révéler la réponse ni attribuer de points (pratique pour une question trop dure ou déjà connue).
 5. La réponse est révélée automatiquement à la fin du chrono, ou dès que tous les joueurs connectés ont répondu (option réglable).
 
+### Passage à la question suivante
+
+Le maître du jeu choisit le mode d'enchaînement à la création de la partie. Il peut le modifier dans la salle d'attente, avant de lancer, ou en cours de jeu avec le bouton « Mode » :
+
+- **⚡ Automatique** : dès que tous les joueurs connectés ont répondu, ou à la fin du chrono, la réponse s'affiche. La suite arrive seule après 8 s, ou 15 s pour les jeux à définitions et les fins de manche d'Undercover. Un badge « Suite dans N s » s'affiche sur la TV et les téléphones, et la pause le met en attente.
+- **🎩 Maître du jeu** : le maître du jeu révèle la réponse (« Révéler », « Passer au vote », « Dépouiller ») et passe lui-même à la suite. À la fin du chrono, la réponse s'affiche quand même.
+
 ### Supprimer une partie
 
 Le maître du jeu dispose d'un bouton **🗑️ Supprimer la partie**, en bas de son écran, à tout moment de la partie. Après confirmation, la partie est effacée de la base (joueurs, réponses, scores), et les téléphones des joueurs comme la TV affichent « Partie supprimée ».

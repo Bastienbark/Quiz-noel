@@ -282,3 +282,15 @@ button.card { border: 0; width: 100%; font: inherit; color: inherit; cursor: poi
 .map-wrap.fs .fs-open { display: none; }
 .flag.mini { margin: 0; max-height: 34px; max-width: 54px; border-radius: 4px; }
 body.no-scroll { overflow: hidden; }
+
+/* ───────── Enchaînement automatique / manuel ───────── */
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.seg button, .seg-radio span { display: block; border: 2px solid #cfd8d2; border-radius: 12px; padding: 10px; background: #fff;
+  font: inherit; font-weight: 700; text-align: center; cursor: pointer; color: var(--ink); line-height: 1.25; height: 100%; }
+.seg small { display: block; font-weight: 400; color: var(--muted); font-size: .78rem; margin-top: 4px; }
+.seg button.on, .seg-radio input:checked + span { border-color: var(--red); background: #fdecee; }
+.seg-radio label { position: relative; }
+.seg-radio input { position: absolute; opacity: 0; }
+.autonext { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 20;
+  background: var(--gold); color: var(--ink); font-weight: 800; padding: 8px 16px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+body.tv .autonext { font-size: 1.2em; top: auto; bottom: 3vh; }

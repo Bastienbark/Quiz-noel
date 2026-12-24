@@ -1,6 +1,6 @@
 import { now } from "./firebase.js";
 
-export const APP_VERSION = "v10";
+export const APP_VERSION = "v11";
 export const root = () => document.getElementById("app");
 
 export function esc(s) {
@@ -72,6 +72,13 @@ export function startTicker(getState) {
       el.textContent = TIMED_PHASES.includes(st?.phase) ? Math.ceil(left / 1000) : "";
       el.classList.toggle("urgent", left > 0 && left < 5000 && !st.paused);
     });
+    // Badge « Suite dans N s » (enchaînement automatique)
+    const an = document.getElementById("autonext");
+    if (an) {
+      const show = !!st?.autoNextAt && ["reveal", "uc-elim"].includes(st.phase) && !st.breakScreen;
+      an.hidden = !show;
+      if (show) an.textContent = st.paused ? "⏸️ Suite en pause" : `⏭️ Suite dans ${Math.max(0, Math.ceil((st.autoNextAt - now()) / 1000))} s`;
+    }
     document.querySelectorAll("[data-timerbar]").forEach((el) => {
       el.style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`;
     });
